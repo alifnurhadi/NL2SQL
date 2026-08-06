@@ -1,7 +1,16 @@
 data/raw/
 *.duckdb
 .lancedb/
+# Secrets. .env.example is the only env file that may be tracked: it holds
+# placeholders, never real values.
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*credentials*
+secrets.y*ml
+
 __pycache__/
 warehouse/target/
 warehouse/logs/
