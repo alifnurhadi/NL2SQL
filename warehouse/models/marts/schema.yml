@@ -1,0 +1,183 @@
+version: 2
+
+models:
+  - name: dim_customer
+    description: >
+      Customer dimension, slowly-changing type 2 on plan_tier. One row per
+      customer per period during which their tier held steady, so a customer who
+      upgrades appears more than once. Change events are derived from the dates
+      subscriptions took effect, seeded with the signup date so customers who
+      never took a subscription still get exactly one row.
+    columns:
+      - name: customer_sk
+        description: >
+          Surrogate key, md5 of customer_id and valid_from. This is the grain of
+          the table and the only column that is unique in it.
+        tests:
+          - unique
+          - not_null
+      - name: customer_id
+        description: >
+          Natural key. Deliberately not unique: a customer with tier history has
+          one row per period. Join to it only alongside a validity-window filter.
+        tests:
+          - not_null
+          - relationships:
+              to: ref('stg_customers')
+              field: customer_id
+      - name: customer_name
+        description: Legal account name, title-cased.
+        tests:
+          - not_null
+      - name: industry
+        description: Customer industry, lower-cased. 'unknown' where the source was blank.
+        tests:
+          - not_null
+      - name: region
+        description: Sales region, lower-cased. 'unknown' where the source was blank.
+        tests:
+          - not_null
+      - name: country
+        description: Country of the billing address, lower-cased.
+      - name: employee_count
+        description: Reported headcount. Null where the source did not provide one.
+      - name: signup_date
+        description: Date the customer first signed up. Constant across a customer's rows.
+        tests:
+          - not_null
+      - name: plan_tier
+        description: The plan tier in force during this row's validity window.
+        tests:
+          - not_null
+          - accepted_values:
+              values: ["starter", "growth", "enterprise"]
+      - name: account_manager_id
+        description: Owning sales rep. Sourced from the current customer snapshot.
+      - name: valid_from
+        description: First date this tier was in force, inclusive.
+        tests:
+          - not_null
+      - name: valid_to
+        description: >
+          Last date this tier was in force, inclusive. The open row carries the
+          sentinel 9999-12-31 rather than null, so a between predicate needs no
+          special case.
+        tests:
+          - not_null
+      - name: is_current
+        description: True on the open row. Exactly one row per customer_id has it set.
+        tests:
+          - not_null
+
+  - name: dim_product
+    description: Product dimension, one row per product.
+    columns:
+      - name: product_sk
+        description: Surrogate key, md5 of product_id.
+        tests:
+          - unique
+          - not_null
+      - name: product_id
+        description: Natural key.
+        tests:
+          - unique
+          - not_null
+      - name: product_name
+        description: Display name of the product.
+        tests:
+          - not_null
+      - name: product_line
+        description: Product family, lower-cased.
+        tests:
+          - not_null
+          - accepted_values:
+              values: ["platform", "analytics", "automation", "support"]
+      - name: list_price_monthly
+        description: Published monthly list price, before any negotiated discount.
+        tests:
+          - not_null
+
+  - name: dim_sales_rep
+    description: Sales rep dimension, one row per rep.
+    columns:
+      - name: sales_rep_sk
+        description: Surrogate key, md5 of rep_id.
+        tests:
+          - unique
+          - not_null
+      - name: rep_id
+        description: Natural key.
+        tests:
+          - unique
+          - not_null
+      - name: rep_name
+        description: Rep full name, title-cased.
+        tests:
+          - not_null
+      - name: region
+        description: Sales region the rep covers, lower-cased.
+        tests:
+          - not_null
+      - name: hire_date
+        description: Date the rep was hired.
+        tests:
+          - not_null
+
+  - name: dim_date
+    description: >
+      Calendar spine from 2023-01-01 to 2026-12-31, one row per day. Covers the
+      full data range plus headroom so date joins never drop a fact row.
+    columns:
+      - name: date_day
+        description: The calendar date. Grain of the table.
+        tests:
+          - unique
+          - not_null
+      - name: day_of_week
+        description: ISO day number, 1 for Monday through 7 for Sunday.
+        tests:
+          - not_null
+      - name: day_name
+        description: Full English day name, for example Monday.
+        tests:
+          - not_null
+      - name: week_start
+        description: Monday of the ISO week containing date_day.
+        tests:
+          - not_null
+      - name: month
+        description: Calendar month number, 1 to 12.
+        tests:
+          - not_null
+      - name: month_name
+        description: Full English month name, for example January.
+        tests:
+          - not_null
+      - name: quarter
+        description: Calendar quarter, 1 to 4.
+        tests:
+          - not_null
+          - accepted_values:
+              values: [1, 2, 3, 4]
+              quote: false
+      - name: year
+        description: Calendar year.
+        tests:
+          - not_null
+      - name: fiscal_quarter
+        description: >
+          Fiscal quarter, 1 to 4, on a fiscal year starting 1 February. FQ1 is
+          February through April.
+        tests:
+          - not_null
+          - accepted_values:
+              values: [1, 2, 3, 4]
+              quote: false
+      - name: is_weekend
+        description: True for Saturday and Sunday.
+        tests:
+          - not_null
+      - name: is_month_end
+        description: True on the last calendar day of the month.
+        tests:
+          - not_null
