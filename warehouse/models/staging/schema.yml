@@ -1,8 +1,264 @@
 version: 2
 
 models:
+  - name: stg_customers
+    description: >
+      One row per customer, deduplicated on customer_id keeping the most
+      recently updated version. Categorical columns are lower-cased and
+      trimmed; missing industry and region become 'unknown'.
+    columns:
+      - name: customer_id
+        description: Customer identifier. Unique in staging; the raw table has duplicates.
+        tests:
+          - unique
+          - not_null
+      - name: customer_name
+        description: Legal account name, title-cased.
+        tests:
+          - not_null
+      - name: industry
+        description: Customer industry, lower-cased. 'unknown' where the source was blank.
+        tests:
+          - not_null
+      - name: region
+        description: Sales region, lower-cased. 'unknown' where the source was blank.
+        tests:
+          - not_null
+      - name: country
+        description: Country of the billing address, lower-cased.
+      - name: plan_tier
+        description: Contracted plan tier, lower-cased.
+        tests:
+          - not_null
+          - accepted_values:
+              values: ["starter", "growth", "enterprise"]
+      - name: employee_count
+        description: Reported headcount. Null where the source did not provide one.
+      - name: signup_date
+        description: Date the customer first signed up.
+        tests:
+          - not_null
+      - name: account_manager_id
+        description: Sales rep who owns the account. Foreign key to stg_sales_reps.
+        tests:
+          - not_null
+      - name: updated_at
+        description: Source system last-modified timestamp, used to pick the surviving duplicate.
+        tests:
+          - not_null
+
+  - name: stg_subscriptions
+    description: >
+      One row per subscription, deduplicated on subscription_id keeping the
+      most recently updated version. A null end_date means the subscription is
+      still running.
+    columns:
+      - name: subscription_id
+        description: Subscription identifier. Unique in staging; the raw table has duplicates.
+        tests:
+          - unique
+          - not_null
+      - name: customer_id
+        description: Owning customer. Foreign key to stg_customers.
+        tests:
+          - not_null
+      - name: product_id
+        description: Subscribed product. Foreign key to stg_products.
+        tests:
+          - not_null
+      - name: plan_tier
+        description: Plan tier for this subscription, lower-cased.
+        tests:
+          - not_null
+          - accepted_values:
+              values: ["starter", "growth", "enterprise"]
+      - name: status
+        description: Lifecycle status, lower-cased.
+        tests:
+          - not_null
+          - accepted_values:
+              values: ["active", "churned", "paused"]
+      - name: seats
+        description: Contracted seat count.
+      - name: mrr
+        description: Monthly recurring revenue in USD.
+      - name: start_date
+        description: Date the subscription started.
+        tests:
+          - not_null
+      - name: end_date
+        description: Date the subscription ended. Null while the subscription is active.
+      - name: updated_at
+        description: Source system last-modified timestamp, used to pick the surviving duplicate.
+        tests:
+          - not_null
+
+  - name: stg_invoices
+    description: >
+      One row per invoice. invoice_date is parsed from two source formats.
+      Rows with a non-positive amount or an unresolvable customer are kept and
+      flagged rather than dropped.
+    columns:
+      - name: invoice_id
+        description: Invoice identifier.
+        tests:
+          - unique
+          - not_null
+      - name: customer_id
+        description: Billed customer. May not exist in stg_customers; see has_valid_customer.
+        tests:
+          - not_null
+      - name: subscription_id
+        description: Subscription the invoice bills for.
+        tests:
+          - not_null
+      - name: invoice_date
+        description: Date the invoice was issued, parsed from ISO or dd/mm/yyyy source values.
+        tests:
+          - not_null
+      - name: due_date
+        description: Date payment is due.
+        tests:
+          - not_null
+      - name: amount
+        description: Invoiced amount in the invoice currency. Can be non-positive; see is_valid_amount.
+        tests:
+          - not_null
+      - name: currency
+        description: ISO currency code, upper-cased.
+        tests:
+          - not_null
+          - accepted_values:
+              values: ["USD", "EUR", "GBP"]
+      - name: status
+        description: Payment status, lower-cased.
+        tests:
+          - not_null
+          - accepted_values:
+              values: ["paid", "open", "overdue"]
+      - name: is_valid_amount
+        description: False when amount is zero or negative. Marts filter on this instead of dropping rows here.
+        tests:
+          - not_null
+      - name: has_valid_customer
+        description: False when customer_id has no match in stg_customers.
+        tests:
+          - not_null
+
+  - name: stg_payments
+    description: One row per payment. Non-positive amounts are kept and flagged.
+    columns:
+      - name: payment_id
+        description: Payment identifier.
+        tests:
+          - unique
+          - not_null
+      - name: invoice_id
+        description: Invoice the payment settles. Foreign key to stg_invoices.
+        tests:
+          - not_null
+      - name: paid_date
+        description: Date the payment was received.
+        tests:
+          - not_null
+      - name: amount
+        description: Payment amount. Can be non-positive; see is_valid_amount.
+        tests:
+          - not_null
+      - name: method
+        description: Payment method, lower-cased.
+        tests:
+          - not_null
+          - accepted_values:
+              values: ["card", "ach", "wire", "check"]
+      - name: is_valid_amount
+        description: False when amount is zero or negative.
+        tests:
+          - not_null
+
+  - name: stg_usage_events
+    description: One row per customer, day and event type, with the event count for that day.
+    columns:
+      - name: event_id
+        description: Event identifier.
+        tests:
+          - unique
+          - not_null
+      - name: customer_id
+        description: Customer that generated the events. Foreign key to stg_customers.
+        tests:
+          - not_null
+      - name: event_date
+        description: Day the events were recorded.
+        tests:
+          - not_null
+      - name: event_type
+        description: Kind of product interaction, lower-cased.
+        tests:
+          - not_null
+          - accepted_values:
+              values: ["login", "query_run", "dashboard_view", "api_call", "export"]
+      - name: event_count
+        description: Number of events of this type on this day.
+        tests:
+          - not_null
+
+  - name: stg_support_tickets
+    description: >
+      One row per support ticket. A null resolved_at means the ticket is still
+      open; a null satisfaction_score means it was never rated.
+    columns:
+      - name: ticket_id
+        description: Ticket identifier.
+        tests:
+          - unique
+          - not_null
+      - name: customer_id
+        description: Customer that raised the ticket. Foreign key to stg_customers.
+        tests:
+          - not_null
+      - name: opened_at
+        description: Timestamp the ticket was opened.
+        tests:
+          - not_null
+      - name: resolved_at
+        description: Timestamp the ticket was resolved. Null while the ticket is open.
+      - name: priority
+        description: Ticket priority, lower-cased.
+        tests:
+          - not_null
+          - accepted_values:
+              values: ["low", "medium", "high", "urgent"]
+      - name: category
+        description: Ticket category, lower-cased.
+        tests:
+          - not_null
+      - name: satisfaction_score
+        description: Post-resolution CSAT rating from 1 to 5. Null when unrated.
+
+  - name: stg_sales_reps
+    description: One row per sales representative.
+    columns:
+      - name: rep_id
+        description: Sales rep identifier.
+        tests:
+          - unique
+          - not_null
+      - name: rep_name
+        description: Rep full name, title-cased.
+        tests:
+          - not_null
+      - name: region
+        description: Region the rep owns, lower-cased.
+        tests:
+          - not_null
+      - name: hire_date
+        description: Date the rep was hired.
+        tests:
+          - not_null
+
   - name: stg_products
-    description: Product catalog, typed. One row per product.
+    description: One row per product in the catalog.
     columns:
       - name: product_id
         description: Product identifier, for example P001.
@@ -14,7 +270,9 @@ models:
         tests:
           - not_null
       - name: product_line
-        description: Product family the product belongs to.
+        description: Product family, lower-cased.
+        tests:
+          - not_null
       - name: list_price_monthly
         description: Monthly list price in USD, before any discount.
         tests:
