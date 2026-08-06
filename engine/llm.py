@@ -1,0 +1,325 @@
+"""Provider shim for text generation and embeddings.
+
+Every generation and embedding call in the project goes through this module. The
+provider is selected by the LLM_PROVIDER environment variable and is read at call
+time, not import time, so tests can monkeypatch the environment.
+
+Supported providers:
+    openai  -- official openai client
+    ollama  -- plain HTTP against a local Ollama daemon
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import time
+import urllib.error
+import urllib.request
+from typing import Any
+
+from engine.config import REPO_ROOT
+from engine.types import LLMConfigError
+
+# Anchored to the repo root, not the working directory: a CWD-relative cache would
+# silently miss whenever a caller runs from a subdirectory and re-bill every embedding.
+CACHE_PATH = REPO_ROOT / ".cache" / "embeddings.jsonl"
+
+# Ollama has no batch embedding endpoint, but the cap is enforced for both providers
+# so the request shape does not change when the provider is switched.
+EMBED_BATCH_SIZE = 64
+
+_RETRY_ATTEMPTS = 3
+_RETRY_BASE_DELAY_S = 1.0
+
+_embedding_cache: dict[str, list[float]] | None = None
+_embedding_dims: dict[str, int] = {}
+
+
+class LLMProviderError(RuntimeError):
+    """The provider was reachable in principle but the call did not succeed."""
+
+
+def complete(
+    prompt: str,
+    system: str = "",
+    temperature: float = 0.0,
+    max_tokens: int = 2000,
+) -> str:
+    """Generate a completion for a single prompt and return the text."""
+    provider = _provider()
+    if provider == "openai":
+        return _openai_complete(prompt, system, temperature, max_tokens)
+    if provider == "ollama":
+        return _ollama_complete(prompt, system, temperature, max_tokens)
+    raise LLMConfigError(f"Unknown LLM_PROVIDER '{provider}'. Expected 'openai' or 'ollama'.")
+
+
+def embed(texts: list[str]) -> list[list[float]]:
+    """Embed a list of texts, returning one vector per input in the same order.
+
+    Results are cached on disk keyed by sha256(model + text), so repeated indexing
+    runs do not re-bill the provider.
+    """
+    if not texts:
+        return []
+
+    model = _embed_model()
+    cache = _load_cache()
+
+    keys = [_cache_key(model, text) for text in texts]
+    missing = [(key, text) for key, text in zip(keys, texts, strict=True) if key not in cache]
+
+    # Deduplicate within the request itself, not just against the cache.
+    pending: dict[str, str] = {}
+    for key, text in missing:
+        pending.setdefault(key, text)
+
+    if pending:
+        pending_keys = list(pending)
+        pending_texts = [pending[key] for key in pending_keys]
+        vectors = _embed_uncached(pending_texts)
+        _append_to_cache(dict(zip(pending_keys, vectors, strict=True)))
+
+    return [cache[key] for key in keys]
+
+
+def embedding_dim() -> int:
+    """Return the dimensionality of the active embedding model.
+
+    Derived by embedding a probe string once. The probe goes through the same cache
+    as any other text, so the cost is paid at most once per model.
+    """
+    model = _embed_model()
+    if model not in _embedding_dims:
+        _embedding_dims[model] = len(embed(["probe"])[0])
+    return _embedding_dims[model]
+
+
+# --- provider dispatch ------------------------------------------------------
+
+
+def _provider() -> str:
+    return os.environ.get("LLM_PROVIDER", "openai").strip().lower()
+
+
+def _embed_model() -> str:
+    provider = _provider()
+    if provider == "openai":
+        return os.environ.get("OPENAI_EMBED_MODEL", "text-embedding-3-small")
+    if provider == "ollama":
+        return os.environ.get("OLLAMA_EMBED_MODEL", "nomic-embed-text")
+    raise LLMConfigError(f"Unknown LLM_PROVIDER '{provider}'. Expected 'openai' or 'ollama'.")
+
+
+def _embed_uncached(texts: list[str]) -> list[list[float]]:
+    provider = _provider()
+    vectors: list[list[float]] = []
+    for start in range(0, len(texts), EMBED_BATCH_SIZE):
+        batch = texts[start : start + EMBED_BATCH_SIZE]
+        if provider == "openai":
+            vectors.extend(_openai_embed(batch))
+        elif provider == "ollama":
+            vectors.extend(_ollama_embed(batch))
+        else:
+            raise LLMConfigError(
+                f"Unknown LLM_PROVIDER '{provider}'. Expected 'openai' or 'ollama'."
+            )
+    return vectors
+
+
+# --- openai -----------------------------------------------------------------
+
+
+def _openai_client() -> Any:
+    key = os.environ.get("OPENAI_API_KEY", "").strip()
+    if not key:
+        raise LLMConfigError(
+            "OPENAI_API_KEY is not set. Export it, or set LLM_PROVIDER=ollama to run locally."
+        )
+    try:
+        from openai import OpenAI
+    except ImportError as exc:  # pragma: no cover - dependency is declared
+        raise LLMConfigError("The 'openai' package is not installed. Run 'make install'.") from exc
+    return OpenAI(api_key=key)
+
+
+def _openai_complete(prompt: str, system: str, temperature: float, max_tokens: int) -> str:
+    client = _openai_client()
+    model = os.environ.get("OPENAI_CHAT_MODEL", "gpt-4o-mini")
+
+    messages: list[dict[str, str]] = []
+    if system:
+        messages.append({"role": "system", "content": system})
+    messages.append({"role": "user", "content": prompt})
+
+    def call() -> str:
+        response = client.chat.completions.create(
+            model=model,
+            messages=messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+        return response.choices[0].message.content or ""
+
+    return _with_retry(call, what=f"openai chat ({model})")
+
+
+def _openai_embed(texts: list[str]) -> list[list[float]]:
+    client = _openai_client()
+    model = os.environ.get("OPENAI_EMBED_MODEL", "text-embedding-3-small")
+
+    def call() -> list[list[float]]:
+        response = client.embeddings.create(model=model, input=texts)
+        # The API preserves input order, but sort by index rather than trusting it.
+        ordered = sorted(response.data, key=lambda item: item.index)
+        return [list(item.embedding) for item in ordered]
+
+    return _with_retry(call, what=f"openai embeddings ({model})")
+
+
+# --- ollama -----------------------------------------------------------------
+
+
+def _ollama_base_url() -> str:
+    return os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
+
+
+def _ollama_post(path: str, payload: dict[str, Any]) -> dict[str, Any]:
+    url = f"{_ollama_base_url()}{path}"
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace").strip()
+        raise LLMProviderError(f"Ollama returned HTTP {exc.code} for {url}: {body}") from exc
+    except urllib.error.URLError as exc:
+        raise LLMProviderError(
+            f"Cannot reach Ollama at {_ollama_base_url()} ({exc.reason}). "
+            "Start it with 'ollama serve', or set LLM_PROVIDER=openai."
+        ) from exc
+
+
+def _ollama_complete(prompt: str, system: str, temperature: float, max_tokens: int) -> str:
+    model = os.environ.get("OLLAMA_CHAT_MODEL", "llama3.1:8b")
+
+    messages: list[dict[str, str]] = []
+    if system:
+        messages.append({"role": "system", "content": system})
+    messages.append({"role": "user", "content": prompt})
+
+    def call() -> str:
+        payload = {
+            "model": model,
+            "messages": messages,
+            "stream": False,
+            "options": {"temperature": temperature, "num_predict": max_tokens},
+        }
+        return _ollama_post("/api/chat", payload).get("message", {}).get("content", "")
+
+    return _with_retry(call, what=f"ollama chat ({model})")
+
+
+def _ollama_embed(texts: list[str]) -> list[list[float]]:
+    model = os.environ.get("OLLAMA_EMBED_MODEL", "nomic-embed-text")
+
+    def call_one(text: str) -> list[float]:
+        payload = {"model": model, "prompt": text}
+        vector = _ollama_post("/api/embeddings", payload).get("embedding")
+        if not vector:
+            raise LLMProviderError(
+                f"Ollama returned no embedding for model '{model}'. "
+                f"Pull it first with 'ollama pull {model}'."
+            )
+        return [float(value) for value in vector]
+
+    what = f"ollama embeddings ({model})"
+    return [_with_retry(lambda t=text: call_one(t), what=what) for text in texts]
+
+
+# --- retry ------------------------------------------------------------------
+
+
+def _is_transient(exc: BaseException) -> bool:
+    """Retry rate limits and 5xx only. A 400 is a bug in our request, not bad luck."""
+    status = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+    if isinstance(status, int):
+        return status == 429 or 500 <= status < 600
+
+    name = type(exc).__name__
+    if name in {"RateLimitError", "InternalServerError", "APITimeoutError", "APIConnectionError"}:
+        return True
+    if name == "BadRequestError":
+        return False
+    return False
+
+
+def _with_retry(call: Any, *, what: str) -> Any:
+    delay = _RETRY_BASE_DELAY_S
+    last: BaseException | None = None
+
+    for attempt in range(_RETRY_ATTEMPTS):
+        try:
+            return call()
+        except (LLMConfigError, LLMProviderError):
+            raise
+        except Exception as exc:
+            if not _is_transient(exc):
+                raise
+            last = exc
+            if attempt == _RETRY_ATTEMPTS - 1:
+                break
+            time.sleep(delay)
+            delay *= 2
+
+    raise LLMProviderError(f"{what} failed after {_RETRY_ATTEMPTS} attempts: {last}") from last
+
+
+# --- embedding cache --------------------------------------------------------
+
+
+def _cache_key(model: str, text: str) -> str:
+    return hashlib.sha256(f"{model}\x00{text}".encode()).hexdigest()
+
+
+def _load_cache() -> dict[str, list[float]]:
+    global _embedding_cache
+    if _embedding_cache is not None:
+        return _embedding_cache
+
+    cache: dict[str, list[float]] = {}
+    if CACHE_PATH.exists():
+        with CACHE_PATH.open(encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    record = json.loads(line)
+                    cache[record["key"]] = record["embedding"]
+                except (json.JSONDecodeError, KeyError):
+                    # A truncated final line from an interrupted run is recoverable:
+                    # the entry is simply re-embedded.
+                    continue
+
+    _embedding_cache = cache
+    return cache
+
+
+def _append_to_cache(entries: dict[str, list[float]]) -> None:
+    if not entries:
+        return
+
+    cache = _load_cache()
+    CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with CACHE_PATH.open("a", encoding="utf-8") as handle:
+        for key, vector in entries.items():
+            cache[key] = vector
+            handle.write(json.dumps({"key": key, "embedding": vector}) + "\n")
