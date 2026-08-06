@@ -445,3 +445,133 @@ models:
           Hours from opened_at to resolved_at, null while the ticket is open.
           Never negative.
 
+  - name: mart_customer_health
+    description: >
+      One row per current customer, combining revenue, usage momentum, support
+      load and billing friction. This is the model business questions land on
+      first. Every window in it is anchored to as_of_date, the latest usage date
+      in the warehouse, rather than to the calendar, so results do not decay as
+      the dataset ages.
+    columns:
+      - name: customer_sk
+        description: Surrogate key of the customer's current dim_customer row.
+        tests:
+          - unique
+          - not_null
+          - relationships:
+              to: ref('dim_customer')
+              field: customer_sk
+      - name: customer_id
+        description: Natural customer key. Unique here, unlike in dim_customer.
+        tests:
+          - unique
+          - not_null
+      - name: customer_name
+        description: Legal account name.
+        tests:
+          - not_null
+      - name: plan_tier
+        description: The customer's current plan tier.
+        tests:
+          - not_null
+          - accepted_values:
+              values: ["starter", "growth", "enterprise"]
+      - name: industry
+        description: Customer industry.
+        tests:
+          - not_null
+      - name: region
+        description: Sales region.
+        tests:
+          - not_null
+      - name: country
+        description: Country of the billing address.
+      - name: employee_count
+        description: Reported headcount, null where the source did not provide one.
+      - name: account_manager_id
+        description: Sales rep who owns the account.
+      - name: as_of_date
+        description: >
+          The date every window in this row is measured against: the latest
+          usage_date present in the warehouse. Identical on every row.
+        tests:
+          - not_null
+      - name: customer_since
+        description: >
+          Earliest subscription start date, falling back to signup_date for a
+          customer who has never held a subscription.
+        tests:
+          - not_null
+      - name: mrr
+        description: >
+          Monthly recurring revenue: sum of MRR across active subscriptions only.
+          Paused and churned subscriptions contribute zero. Zero, not null, for a
+          customer with no active subscription.
+        tests:
+          - not_null
+      - name: arr
+        description: Annual recurring revenue, mrr multiplied by 12.
+        tests:
+          - not_null
+      - name: usage_trend_30d
+        description: >
+          Change in average daily events between the last 30 days and the 30 days
+          before that, as a fraction of the earlier average. -0.5 means usage
+          halved. The average divides by the 30-day window length, not by the
+          number of active days, so a customer going quiet shows up as a decline.
+          Null when the earlier window had no activity to compare against.
+      - name: usage_trend_90d
+        description: Same measure as usage_trend_30d over adjacent 90-day windows.
+      - name: last_usage_date
+        description: Most recent day the customer generated any usage event.
+      - name: days_since_last_activity
+        description: >
+          Days from last_usage_date to as_of_date. Measured from customer_since
+          for a customer who has never generated a usage event.
+        tests:
+          - not_null
+      - name: open_tickets
+        description: Support tickets with no resolved_at. Zero, not null, when none.
+        tests:
+          - not_null
+      - name: tickets_last_90d
+        description: Tickets opened in the 90 days up to as_of_date.
+        tests:
+          - not_null
+      - name: avg_ticket_resolution_hours
+        description: >
+          Mean resolution time across the customer's resolved tickets. Null where
+          none have been resolved; open tickets are excluded rather than counted
+          as zero.
+      - name: avg_satisfaction_score
+        description: >
+          Mean CSAT, 1 to 5, across rated tickets. Null where the customer has
+          never rated one, which is deliberately distinct from rating badly.
+      - name: invoice_overdue_count
+        description: Unpaid invoices whose due_date has passed as of as_of_date.
+        tests:
+          - not_null
+      - name: overdue_amount
+        description: >
+          Sum of those invoices' amounts, restricted to amounts staging judged
+          valid so a defective non-positive row cannot net down a real balance.
+        tests:
+          - not_null
+      - name: churn_risk_score
+        description: >
+          Rules-based churn risk, 0 to 100. This is a deterministic weighted sum
+          of five hand-chosen boolean signals, not a machine-learning model and
+          not a calibrated probability: sustained 90-day usage decline steeper
+          than 20 percent (30), no activity in over 14 days (20), any overdue
+          invoice (20), more than 5 tickets in 90 days (15), and mean CSAT below
+          3.0 (15). The weights are judgement, not fitted parameters.
+        tests:
+          - not_null
+      - name: churn_risk_band
+        description: >
+          Bucketed churn_risk_score: high at 60 and above, medium from 30 to 59,
+          low below 30.
+        tests:
+          - not_null
+          - accepted_values:
+              values: ["high", "medium", "low"]
