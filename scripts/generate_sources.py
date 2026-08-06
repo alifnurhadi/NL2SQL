@@ -615,27 +615,35 @@ def generate_support_tickets(customers: list[dict], churn_ids: set[str]) -> pl.D
             # Churn-risk tickets skew severe and resolve slowly, or not at all.
             if is_churn:
                 priority = rng.choices(TICKET_PRIORITIES, [0.10, 0.25, 0.40, 0.25])[0]
-                resolved = None if rng.random() < 0.35 else opened + timedelta(
-                    hours=rng.randrange(6, 260)
-                )
+                resolve_hours = None if rng.random() < 0.35 else rng.randrange(6, 260)
             else:
                 priority = rng.choices(TICKET_PRIORITIES, [0.34, 0.40, 0.20, 0.06])[0]
-                resolved = None if rng.random() < 0.08 else opened + timedelta(
-                    hours=rng.randrange(1, 72)
-                )
+                resolve_hours = None if rng.random() < 0.08 else rng.randrange(1, 72)
 
             ticket_no += 1
             score = rng.choices([1, 2, 3, 4, 5], [0.30, 0.28, 0.22, 0.14, 0.06])[0] if is_churn \
                 else rng.choices([1, 2, 3, 4, 5], [0.04, 0.08, 0.18, 0.36, 0.34])[0]
 
+            # The resolution offset must run from the opened timestamp, not from
+            # midnight of the opened date. iso_ts assigns a time of day between
+            # 06:00 and 21:59, so offsetting the bare date instead resolved a
+            # quarter of all tickets before they were opened.
+            opened_at = iso_ts(opened)
+            resolved_at = (
+                None
+                if resolve_hours is None
+                else (
+                    datetime.strptime(opened_at, "%Y-%m-%d %H:%M:%S")
+                    + timedelta(hours=resolve_hours)
+                ).strftime("%Y-%m-%d %H:%M:%S")
+            )
+
             rows.append(
                 {
                     "ticket_id": f"TKT{ticket_no:06d}",
                     "customer_id": customer["customer_id"],
-                    "opened_at": iso_ts(opened),
-                    "resolved_at": (
-                        resolved.strftime("%Y-%m-%d %H:%M:%S") if resolved is not None else None
-                    ),
+                    "opened_at": opened_at,
+                    "resolved_at": resolved_at,
                     "priority": priority,
                     "category": rng.choice(TICKET_CATEGORIES),
                     "satisfaction_score": maybe_null(score),
