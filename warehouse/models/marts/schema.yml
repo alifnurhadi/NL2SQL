@@ -99,7 +99,8 @@ models:
           - unique
           - not_null
       - name: product_id
-        description: Natural key.
+        description: >
+          Natural key, for example P001.
         tests:
           - unique
           - not_null
@@ -134,7 +135,8 @@ models:
           - unique
           - not_null
       - name: rep_id
-        description: Natural key.
+        description: >
+          Natural key. Join target for account_manager_id elsewhere.
         tests:
           - unique
           - not_null
@@ -176,7 +178,9 @@ models:
         tests:
           - not_null
       - name: week_start
-        description: Monday of the ISO week containing date_day.
+        description: >
+          Monday of the ISO week containing date_day. Group by this for weekly
+          reporting.
         tests:
           - not_null
       - name: month
@@ -188,7 +192,9 @@ models:
         tests:
           - not_null
       - name: quarter
-        description: Calendar quarter, 1 to 4.
+        description: >
+          Calendar quarter, 1 to 4. This is the default meaning of quarter unless a
+          question says fiscal.
         tests:
           - not_null
           - accepted_values:
@@ -236,16 +242,16 @@ models:
           - unique
           - not_null
       - name: invoice_id
-        description: Natural key.
+        description: >
+          Natural key, the invoice number as billing issued it.
         tests:
           - unique
           - not_null
       - name: customer_sk
         description: >
-          Point-in-time foreign key into dim_customer, matched on invoice_date
-          between valid_from and valid_to. Null only for invoices whose
-          customer_id does not exist in the customer source, which
-          has_valid_customer already marks;
+          Point-in-time foreign key into dim_customer, matched on invoice_date between
+          valid_from and valid_to. Null only for the 124 invoices whose customer does
+          not exist in the source, which has_valid_customer already marks;
           assert_fct_invoice_customer_sk_resolves pins that as the only cause.
         tests:
           - relationships:
@@ -512,7 +518,8 @@ models:
           - unique
           - not_null
       - name: ticket_id
-        description: Natural key.
+        description: >
+          Natural key, the ticket number support issued.
         tests:
           - unique
           - not_null
@@ -557,7 +564,8 @@ models:
               arguments:
                 values: ["low", "medium", "high", "urgent"]
       - name: category
-        description: Subject area of the ticket, for example billing or technical.
+        description: >
+          Subject area of the ticket, for example billing, bug or outage.
         tests:
           - not_null
       - name: satisfaction_score
@@ -615,24 +623,32 @@ models:
         tests:
           - not_null
       - name: plan_tier
-        description: The plan tier the customer is on today.
+        description: >
+          The plan tier the customer is on today. Lowercase. Enterprise is the highest
+          tier, then growth, then starter.
         tests:
           - not_null
           - accepted_values:
               arguments:
                 values: ["starter", "growth", "enterprise"]
       - name: industry
-        description: Industry the customer operates in.
+        description: >
+          Industry the customer operates in. 'unknown' where the source was blank, so
+          exclude it explicitly when ranking industries.
         tests:
           - not_null
       - name: region
-        description: Sales region the account belongs to.
+        description: >
+          Sales region the account belongs to. namer is North America, emea is
+          Europe/Middle East/Africa, apac is Asia Pacific, latam is Latin America.
         tests:
           - not_null
       - name: country
         description: Country of the billing address.
       - name: employee_count
-        description: Reported headcount, null where the source did not provide one.
+        description: >
+          Reported headcount at the customer, a proxy for account size. Null where the
+          source did not provide one, so filters on it silently drop those customers.
       - name: account_manager_id
         description: Sales rep who owns the account and would run any retention play.
         tests:
@@ -670,14 +686,14 @@ models:
           - not_null
       - name: usage_trend_30d
         description: >
-          Whether product usage is growing or shrinking over the last month:
-          the change in average daily activity between the most recent 30 days
-          and the 30 days before that, as a fraction of the earlier average.
-          Minus 0.5 means usage halved. The average divides by the full window
-          length, not by the number of days the customer was active, so a
-          customer going quiet registers as a decline rather than hiding behind a
-          flat per-active-day rate. Null when the earlier window had no activity
-          to compare against, which is not the same as no change.
+          Whether product usage is growing or shrinking over the last month: the
+          change in average daily activity between the most recent 30 days and the 30
+          days before that, as a fraction of the earlier average. -0.5 means usage
+          halved, 0.2 means it grew a fifth. The average divides by the full window
+          length, not by the number of days the customer was active, so a customer
+          going quiet registers as a decline rather than hiding behind a flat per-
+          active-day rate. Null when the earlier window had no activity to compare
+          against, which is not the same as no change.
       - name: usage_trend_90d
         description: >
           The same measure as usage_trend_30d over adjacent 90-day windows. The
@@ -701,9 +717,8 @@ models:
           - not_null
       - name: tickets_last_90d
         description: >
-          Support tickets the customer raised in the 90 days up to as_of_date, a
-          measure of recent support burden regardless of whether they were
-          resolved.
+          Support tickets the customer raised in the 90 days up to as_of_date,
+          resolved or not. The support-burden signal used by churn_risk_score.
         tests:
           - not_null
       - name: avg_ticket_resolution_hours
@@ -746,9 +761,8 @@ models:
           - not_null
       - name: churn_risk_band
         description: >
-          The churn_risk_score bucketed for triage: high at 60 and above, medium
-          from 30 to 59, low below 30. High is the population a retention play
-          should target.
+          Bucketed churn risk. Values: high (score >= 60), medium (30-59), low (< 30).
+          High is the population a retention play should target.
         tests:
           - not_null
           - accepted_values:
