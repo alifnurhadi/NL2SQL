@@ -42,6 +42,13 @@ N_SUPPORT_TICKETS = 4_200
 
 N_CHURN_RISK = 60
 
+# Share of multi-subscription customers who change plan tier partway through their
+# history. Without this the warehouse has no tier history and dim_customer's SCD-2
+# treatment is vacuous: every customer would collapse to a single current row.
+TIER_CHANGE_SHARE = 0.30
+# Odds a tier change is an upgrade rather than a downgrade.
+UPGRADE_SHARE = 0.75
+
 DUPLICATE_RATE = 0.03
 MESSY_RATE = 0.15
 NULL_RATE = 0.08
@@ -88,13 +95,18 @@ rng = random.Random(SEED)
 fake = Faker("en_US")
 fake.seed_instance(SEED)
 
+# Plan-tier history is planted by a post-pass on records the main stream has already
+# produced. It draws from its own generator so it consumes nothing from `rng`, which
+# keeps every other column and every downstream defect rate byte-identical.
+tier_rng = random.Random(SEED + 1)
+
 
 # --- defect helpers ---------------------------------------------------------
 
 
-def messy_case(value: str) -> str:
+def messy_case(value: str, source: random.Random = rng) -> str:
     """Return a casing or whitespace variant of a clean value."""
-    variant = rng.randrange(5)
+    variant = source.randrange(5)
     if variant == 0:
         return value.upper()
     if variant == 1:
@@ -106,8 +118,13 @@ def messy_case(value: str) -> str:
     return value.title()
 
 
-def maybe_messy(value: str) -> str:
-    return messy_case(value) if rng.random() < MESSY_RATE else value
+def maybe_messy(value: str, source: random.Random = rng) -> str:
+    return messy_case(value, source) if source.random() < MESSY_RATE else value
+
+
+def tier_messy(value: str) -> str:
+    """maybe_messy for the tier post-pass, so it never draws from the main stream."""
+    return maybe_messy(value, tier_rng)
 
 
 def maybe_null(value: object) -> object:
@@ -211,8 +228,43 @@ def generate_sales_reps() -> pl.DataFrame:
     return pl.DataFrame(rows)
 
 
-def generate_customers() -> tuple[pl.DataFrame, list[dict], set[str]]:
-    """Return the customer frame, the clean records, and the churn-risk cohort."""
+CUSTOMER_SCHEMA = {
+    "customer_id": pl.Utf8,
+    "customer_name": pl.Utf8,
+    "industry": pl.Utf8,
+    "region": pl.Utf8,
+    "country": pl.Utf8,
+    "employee_count": pl.Int64,
+    "signup_date": pl.Utf8,
+    "plan_tier": pl.Utf8,
+    "account_manager_id": pl.Utf8,
+    "updated_at": pl.Utf8,
+}
+
+SUBSCRIPTION_SCHEMA = {
+    "subscription_id": pl.Utf8,
+    "customer_id": pl.Utf8,
+    "product_id": pl.Utf8,
+    "plan_tier": pl.Utf8,
+    "seats": pl.Int64,
+    "mrr": pl.Float64,
+    "start_date": pl.Utf8,
+    "end_date": pl.Utf8,
+    "status": pl.Utf8,
+    "updated_at": pl.Utf8,
+}
+
+
+def to_frame(rows: list[dict], schema: dict) -> pl.DataFrame:
+    """Build a frame from emitted rows, dropping the private underscore fields."""
+    return pl.DataFrame(
+        [{k: v for k, v in row.items() if not k.startswith("_")} for row in rows],
+        schema=schema,
+    )
+
+
+def generate_customers() -> tuple[list[dict], list[dict], set[str]]:
+    """Return the emitted customer rows, the clean records, and the churn-risk cohort."""
     records: list[dict] = []
     for i in range(N_CUSTOMERS):
         region = rng.choice(REGIONS)
@@ -253,25 +305,10 @@ def generate_customers() -> tuple[pl.DataFrame, list[dict], set[str]]:
         rows.append(dupe)
 
     rng.shuffle(rows)
-    frame = pl.DataFrame(
-        [{k: v for k, v in row.items() if not k.startswith("_")} for row in rows],
-        schema={
-            "customer_id": pl.Utf8,
-            "customer_name": pl.Utf8,
-            "industry": pl.Utf8,
-            "region": pl.Utf8,
-            "country": pl.Utf8,
-            "employee_count": pl.Int64,
-            "signup_date": pl.Utf8,
-            "plan_tier": pl.Utf8,
-            "account_manager_id": pl.Utf8,
-            "updated_at": pl.Utf8,
-        },
-    )
-    return frame, records, churn_ids
+    return rows, records, churn_ids
 
 
-def generate_subscriptions(customers: list[dict]) -> tuple[pl.DataFrame, list[dict]]:
+def generate_subscriptions(customers: list[dict]) -> tuple[list[dict], list[dict]]:
     records: list[dict] = []
     for i in range(N_SUBSCRIPTIONS):
         customer = customers[rng.randrange(len(customers))]
@@ -309,22 +346,77 @@ def generate_subscriptions(customers: list[dict]) -> tuple[pl.DataFrame, list[di
         rows.append(dupe)
 
     rng.shuffle(rows)
-    frame = pl.DataFrame(
-        [{k: v for k, v in row.items() if not k.startswith("_")} for row in rows],
-        schema={
-            "subscription_id": pl.Utf8,
-            "customer_id": pl.Utf8,
-            "product_id": pl.Utf8,
-            "plan_tier": pl.Utf8,
-            "seats": pl.Int64,
-            "mrr": pl.Float64,
-            "start_date": pl.Utf8,
-            "end_date": pl.Utf8,
-            "status": pl.Utf8,
-            "updated_at": pl.Utf8,
-        },
+    return rows, records
+
+
+def apply_tier_changes(
+    customer_rows: list[dict],
+    customer_records: list[dict],
+    subscription_rows: list[dict],
+    subscription_records: list[dict],
+) -> int:
+    """Plant plan-tier history on a share of multi-subscription customers.
+
+    A customer who upgrades keeps their original tier on the subscriptions that
+    predate the change and carries the new tier from the change date onward. The
+    customer snapshot in customers.csv, being current state, moves to the new tier.
+
+    Runs after the main stream has emitted every record and draws only from
+    `tier_rng`, so no other column in any table shifts. Returns the number of
+    customers given a tier change.
+    """
+    subs_by_customer: dict[str, list[dict]] = {}
+    for sub in subscription_records:
+        subs_by_customer.setdefault(sub["customer_id"], []).append(sub)
+
+    # A change needs a strictly later start date to land on, otherwise two tiers
+    # would take effect the same day and the SCD-2 validity window would be empty.
+    eligible = sorted(
+        customer_id
+        for customer_id, subs in subs_by_customer.items()
+        if len({sub["_start"] for sub in subs}) > 1
     )
-    return frame, records
+    changed = set(tier_rng.sample(eligible, int(len(eligible) * TIER_CHANGE_SHARE)))
+
+    customer_rows_by_id: dict[str, list[dict]] = {}
+    for row in customer_rows:
+        customer_rows_by_id.setdefault(row["customer_id"], []).append(row)
+
+    sub_rows_by_id: dict[str, list[dict]] = {}
+    for row in subscription_rows:
+        sub_rows_by_id.setdefault(row["subscription_id"], []).append(row)
+
+    for customer_id in sorted(changed):
+        subs = sorted(subs_by_customer[customer_id], key=lambda s: s["_start"])
+        old_tier = subs[0]["_customer"]["_clean_tier"]
+
+        # Cut at a boundary where the start date genuinely advances.
+        boundaries = [i for i in range(1, len(subs)) if subs[i]["_start"] > subs[i - 1]["_start"]]
+        cut = tier_rng.choice(boundaries)
+
+        rank = PLAN_TIERS.index(old_tier)
+        upgrade = tier_rng.random() < UPGRADE_SHARE
+        if rank == len(PLAN_TIERS) - 1:
+            upgrade = False
+        elif rank == 0:
+            upgrade = True
+        new_tier = PLAN_TIERS[rank + 1] if upgrade else PLAN_TIERS[rank - 1]
+
+        low, high = MRR_BANDS[new_tier]
+        for sub in subs[cut:]:
+            sub["plan_tier"] = tier_messy(new_tier)
+            sub["mrr"] = round(tier_rng.uniform(low, high), 2)
+            for row in sub_rows_by_id[sub["subscription_id"]]:
+                row["plan_tier"] = sub["plan_tier"]
+                row["mrr"] = sub["mrr"]
+
+        customer = subs[0]["_customer"]
+        customer["_clean_tier"] = new_tier
+        customer["plan_tier"] = tier_messy(new_tier)
+        for row in customer_rows_by_id[customer_id]:
+            row["plan_tier"] = customer["plan_tier"]
+
+    return len(changed)
 
 
 def generate_invoices(
@@ -573,8 +665,16 @@ def main() -> None:
 
     products = generate_products()
     sales_reps = generate_sales_reps()
-    customers_df, customer_records, churn_ids = generate_customers()
-    subscriptions_df, subscription_records = generate_subscriptions(customer_records)
+    customer_rows, customer_records, churn_ids = generate_customers()
+    subscription_rows, subscription_records = generate_subscriptions(customer_records)
+
+    # Before invoices, so billed amounts follow the tier a subscription ended up on.
+    n_tier_changes = apply_tier_changes(
+        customer_rows, customer_records, subscription_rows, subscription_records
+    )
+    customers_df = to_frame(customer_rows, CUSTOMER_SCHEMA)
+    subscriptions_df = to_frame(subscription_rows, SUBSCRIPTION_SCHEMA)
+
     invoices_df, invoice_records = generate_invoices(subscription_records, churn_ids)
     payments_df = generate_payments(invoice_records)
     usage_df = generate_usage_events(customer_records, churn_ids)
@@ -597,6 +697,7 @@ def main() -> None:
         print(f"wrote {path.relative_to(REPO_ROOT)} ({frame.height:,} rows)")
 
     print(f"churn-risk cohort: {len(churn_ids)} customers")
+    print(f"plan-tier changes: {n_tier_changes} customers")
 
 
 if __name__ == "__main__":
