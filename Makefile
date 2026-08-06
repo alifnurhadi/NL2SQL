@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install seed ingest build docs index ask eval app check all
+.PHONY: help install seed ingest build docs lineage index ask eval app check all
 
 VENV := .venv
 BIN := $(VENV)/bin
@@ -30,8 +30,12 @@ ingest:  ## Load raw CSVs into DuckDB raw_* tables
 build:  ## dbt run && dbt test
 	cd warehouse && $(CURDIR)/$(BIN)/dbt run && $(CURDIR)/$(BIN)/dbt test
 
-docs:  ## dbt docs generate
+docs:  ## dbt docs generate, then regenerate docs/lineage.md from the manifest
 	cd warehouse && $(CURDIR)/$(BIN)/dbt docs generate
+	$(BIN)/python scripts/generate_lineage_doc.py
+
+lineage:  ## Regenerate docs/lineage.md from the existing manifest
+	$(BIN)/python scripts/generate_lineage_doc.py
 
 index:  ## Build catalog and doc vector indexes
 	@echo "TODO: implemented in T14 and T20"

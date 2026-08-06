@@ -4,8 +4,13 @@ models:
   - name: stg_customers
     description: >
       One row per customer, deduplicated on customer_id keeping the most
-      recently updated version. Categorical columns are lower-cased and
-      trimmed; missing industry and region become 'unknown'.
+      recently updated version. Categorical columns are lower-cased and trimmed;
+      missing industry and region become 'unknown' rather than null so grouping
+      never silently drops them.
+    config:
+      meta:
+        owner: data-team
+        contains_pii: true
     columns:
       - name: customer_id
         description: Customer identifier. Unique in staging; the raw table has duplicates.
@@ -14,6 +19,8 @@ models:
           - not_null
       - name: customer_name
         description: Legal account name, title-cased.
+        meta:
+          is_pii: true
         tests:
           - not_null
       - name: industry
@@ -31,7 +38,8 @@ models:
         tests:
           - not_null
           - accepted_values:
-              values: ["starter", "growth", "enterprise"]
+              arguments:
+                values: ["starter", "growth", "enterprise"]
       - name: employee_count
         description: Reported headcount. Null where the source did not provide one.
       - name: signup_date
@@ -42,6 +50,10 @@ models:
         description: Sales rep who owns the account. Foreign key to stg_sales_reps.
         tests:
           - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_sales_reps')
+                field: rep_id
       - name: updated_at
         description: Source system last-modified timestamp, used to pick the surviving duplicate.
         tests:
@@ -49,9 +61,13 @@ models:
 
   - name: stg_subscriptions
     description: >
-      One row per subscription, deduplicated on subscription_id keeping the
-      most recently updated version. A null end_date means the subscription is
-      still running.
+      One row per subscription, deduplicated on subscription_id keeping the most
+      recently updated version. A null end_date means the subscription is still
+      running.
+    config:
+      meta:
+        owner: data-team
+        contains_pii: false
     columns:
       - name: subscription_id
         description: Subscription identifier. Unique in staging; the raw table has duplicates.
@@ -62,22 +78,32 @@ models:
         description: Owning customer. Foreign key to stg_customers.
         tests:
           - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_customers')
+                field: customer_id
       - name: product_id
         description: Subscribed product. Foreign key to stg_products.
         tests:
           - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_products')
+                field: product_id
       - name: plan_tier
         description: Plan tier for this subscription, lower-cased.
         tests:
           - not_null
           - accepted_values:
-              values: ["starter", "growth", "enterprise"]
+              arguments:
+                values: ["starter", "growth", "enterprise"]
       - name: status
         description: Lifecycle status, lower-cased.
         tests:
           - not_null
           - accepted_values:
-              values: ["active", "churned", "paused"]
+              arguments:
+                values: ["active", "churned", "paused"]
       - name: seats
         description: Contracted seat count.
       - name: mrr
@@ -95,9 +121,14 @@ models:
 
   - name: stg_invoices
     description: >
-      One row per invoice. invoice_date is parsed from two source formats.
-      Rows with a non-positive amount or an unresolvable customer are kept and
-      flagged rather than dropped.
+      One row per invoice. invoice_date is parsed from two source formats. Rows
+      with a non-positive amount or an unresolvable customer are kept and
+      flagged rather than dropped, so downstream models choose whether to
+      exclude them.
+    config:
+      meta:
+        owner: data-team
+        contains_pii: false
     columns:
       - name: invoice_id
         description: Invoice identifier.
@@ -105,13 +136,20 @@ models:
           - unique
           - not_null
       - name: customer_id
-        description: Billed customer. May not exist in stg_customers; see has_valid_customer.
+        description: >
+          Billed customer. May not exist in stg_customers; 124 rows are orphans,
+          marked by has_valid_customer, so there is deliberately no relationships
+          test here.
         tests:
           - not_null
       - name: subscription_id
         description: Subscription the invoice bills for.
         tests:
           - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_subscriptions')
+                field: subscription_id
       - name: invoice_date
         description: Date the invoice was issued, parsed from ISO or dd/mm/yyyy source values.
         tests:
@@ -129,13 +167,15 @@ models:
         tests:
           - not_null
           - accepted_values:
-              values: ["USD", "EUR", "GBP"]
+              arguments:
+                values: ["USD", "EUR", "GBP"]
       - name: status
         description: Payment status, lower-cased.
         tests:
           - not_null
           - accepted_values:
-              values: ["paid", "open", "overdue"]
+              arguments:
+                values: ["paid", "open", "overdue"]
       - name: is_valid_amount
         description: False when amount is zero or negative. Marts filter on this instead of dropping rows here.
         tests:
@@ -146,7 +186,11 @@ models:
           - not_null
 
   - name: stg_payments
-    description: One row per payment. Non-positive amounts are kept and flagged.
+    description: One row per payment. Non-positive amounts are kept and flagged rather than dropped.
+    config:
+      meta:
+        owner: data-team
+        contains_pii: false
     columns:
       - name: payment_id
         description: Payment identifier.
@@ -157,6 +201,10 @@ models:
         description: Invoice the payment settles. Foreign key to stg_invoices.
         tests:
           - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_invoices')
+                field: invoice_id
       - name: paid_date
         description: Date the payment was received.
         tests:
@@ -170,7 +218,8 @@ models:
         tests:
           - not_null
           - accepted_values:
-              values: ["card", "ach", "wire", "check"]
+              arguments:
+                values: ["card", "ach", "wire", "check"]
       - name: is_valid_amount
         description: False when amount is zero or negative.
         tests:
@@ -178,6 +227,10 @@ models:
 
   - name: stg_usage_events
     description: One row per customer, day and event type, with the event count for that day.
+    config:
+      meta:
+        owner: data-team
+        contains_pii: false
     columns:
       - name: event_id
         description: Event identifier.
@@ -188,6 +241,10 @@ models:
         description: Customer that generated the events. Foreign key to stg_customers.
         tests:
           - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_customers')
+                field: customer_id
       - name: event_date
         description: Day the events were recorded.
         tests:
@@ -197,7 +254,8 @@ models:
         tests:
           - not_null
           - accepted_values:
-              values: ["login", "query_run", "dashboard_view", "api_call", "export"]
+              arguments:
+                values: ["login", "query_run", "dashboard_view", "api_call", "export"]
       - name: event_count
         description: Number of events of this type on this day.
         tests:
@@ -207,6 +265,10 @@ models:
     description: >
       One row per support ticket. A null resolved_at means the ticket is still
       open; a null satisfaction_score means it was never rated.
+    config:
+      meta:
+        owner: data-team
+        contains_pii: false
     columns:
       - name: ticket_id
         description: Ticket identifier.
@@ -217,6 +279,10 @@ models:
         description: Customer that raised the ticket. Foreign key to stg_customers.
         tests:
           - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_customers')
+                field: customer_id
       - name: opened_at
         description: Timestamp the ticket was opened.
         tests:
@@ -228,7 +294,8 @@ models:
         tests:
           - not_null
           - accepted_values:
-              values: ["low", "medium", "high", "urgent"]
+              arguments:
+                values: ["low", "medium", "high", "urgent"]
       - name: category
         description: Ticket category, lower-cased.
         tests:
@@ -238,6 +305,10 @@ models:
 
   - name: stg_sales_reps
     description: One row per sales representative.
+    config:
+      meta:
+        owner: data-team
+        contains_pii: true
     columns:
       - name: rep_id
         description: Sales rep identifier.
@@ -245,7 +316,9 @@ models:
           - unique
           - not_null
       - name: rep_name
-        description: Rep full name, title-cased.
+        description: Rep full name, title-cased. Names a natural person, not a company.
+        meta:
+          is_pii: true
         tests:
           - not_null
       - name: region
@@ -259,6 +332,10 @@ models:
 
   - name: stg_products
     description: One row per product in the catalog.
+    config:
+      meta:
+        owner: data-team
+        contains_pii: false
     columns:
       - name: product_id
         description: Product identifier, for example P001.
