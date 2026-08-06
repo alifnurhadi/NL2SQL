@@ -3,11 +3,16 @@ version: 2
 models:
   - name: dim_customer
     description: >
-      Customer dimension, slowly-changing type 2 on plan_tier. One row per
-      customer per period during which their tier held steady, so a customer who
-      upgrades appears more than once. Change events are derived from the dates
-      subscriptions took effect, seeded with the signup date so customers who
-      never took a subscription still get exactly one row.
+      One row per customer per plan-tier validity window. Slowly-changing
+      dimension type 2 tracking plan tier history, so a customer who upgrades
+      appears more than once and a customer who never changed tier appears
+      exactly once. Change events are derived from the dates subscriptions took
+      effect, seeded with the signup date, so customers who never took a
+      subscription still get a row.
+    config:
+      meta:
+        owner: data-team
+        contains_pii: true
     columns:
       - name: customer_sk
         description: >
@@ -23,10 +28,13 @@ models:
         tests:
           - not_null
           - relationships:
-              to: ref('stg_customers')
-              field: customer_id
+              arguments:
+                to: ref('stg_customers')
+                field: customer_id
       - name: customer_name
         description: Legal account name, title-cased.
+        meta:
+          is_pii: true
         tests:
           - not_null
       - name: industry
@@ -50,9 +58,18 @@ models:
         tests:
           - not_null
           - accepted_values:
-              values: ["starter", "growth", "enterprise"]
+              arguments:
+                values: ["starter", "growth", "enterprise"]
       - name: account_manager_id
-        description: Owning sales rep. Sourced from the current customer snapshot.
+        description: >
+          Sales rep who owns the account. Taken from the current customer
+          snapshot, so it does not vary across a customer's historical rows even
+          if account ownership changed.
+        tests:
+          - relationships:
+              arguments:
+                to: ref('stg_sales_reps')
+                field: rep_id
       - name: valid_from
         description: First date this tier was in force, inclusive.
         tests:
@@ -70,10 +87,14 @@ models:
           - not_null
 
   - name: dim_product
-    description: Product dimension, one row per product.
+    description: One row per product in the catalogue. Products have no history; this is a type 1 dimension.
+    config:
+      meta:
+        owner: data-team
+        contains_pii: false
     columns:
       - name: product_sk
-        description: Surrogate key, md5 of product_id.
+        description: Surrogate key, md5 of product_id. Grain of the table.
         tests:
           - unique
           - not_null
@@ -83,25 +104,32 @@ models:
           - unique
           - not_null
       - name: product_name
-        description: Display name of the product.
+        description: Display name of the product as it appears on an invoice line.
         tests:
           - not_null
       - name: product_line
-        description: Product family, lower-cased.
+        description: Product family the product belongs to, lower-cased.
         tests:
           - not_null
           - accepted_values:
-              values: ["platform", "analytics", "automation", "support"]
+              arguments:
+                values: ["platform", "analytics", "automation", "support"]
       - name: list_price_monthly
-        description: Published monthly list price, before any negotiated discount.
+        description: >
+          Published monthly list price in USD, before any negotiated discount.
+          What a customer actually pays is the subscription MRR, not this.
         tests:
           - not_null
 
   - name: dim_sales_rep
-    description: Sales rep dimension, one row per rep.
+    description: One row per sales representative. Type 1 dimension; rep attributes are not versioned.
+    config:
+      meta:
+        owner: data-team
+        contains_pii: true
     columns:
       - name: sales_rep_sk
-        description: Surrogate key, md5 of rep_id.
+        description: Surrogate key, md5 of rep_id. Grain of the table.
         tests:
           - unique
           - not_null
@@ -111,7 +139,9 @@ models:
           - unique
           - not_null
       - name: rep_name
-        description: Rep full name, title-cased.
+        description: Rep full name, title-cased. Names a natural person, not a company.
+        meta:
+          is_pii: true
         tests:
           - not_null
       - name: region
@@ -119,14 +149,18 @@ models:
         tests:
           - not_null
       - name: hire_date
-        description: Date the rep was hired.
+        description: Date the rep was hired. Used for tenure, not for territory history.
         tests:
           - not_null
 
   - name: dim_date
     description: >
-      Calendar spine from 2023-01-01 to 2026-12-31, one row per day. Covers the
-      full data range plus headroom so date joins never drop a fact row.
+      One row per calendar day from 2023-01-01 to 2026-12-31. Date spine covering
+      the full data range plus headroom, so a date join never drops a fact row.
+    config:
+      meta:
+        owner: data-team
+        contains_pii: false
     columns:
       - name: date_day
         description: The calendar date. Grain of the table.
@@ -158,8 +192,9 @@ models:
         tests:
           - not_null
           - accepted_values:
-              values: [1, 2, 3, 4]
-              quote: false
+              arguments:
+                values: [1, 2, 3, 4]
+                quote: false
       - name: year
         description: Calendar year.
         tests:
@@ -167,14 +202,16 @@ models:
       - name: fiscal_quarter
         description: >
           Fiscal quarter, 1 to 4, on a fiscal year starting 1 February. FQ1 is
-          February through April.
+          February through April, so fiscal and calendar quarters do not line up.
+          Use this only when a question says fiscal explicitly.
         tests:
           - not_null
           - accepted_values:
-              values: [1, 2, 3, 4]
-              quote: false
+              arguments:
+                values: [1, 2, 3, 4]
+                quote: false
       - name: is_weekend
-        description: True for Saturday and Sunday.
+        description: True for Saturday and Sunday. No holiday calendar is applied.
         tests:
           - not_null
       - name: is_month_end
@@ -184,11 +221,14 @@ models:
 
   - name: fct_invoice
     description: >
-      Invoice fact, one row per invoice. The customer key is resolved
-      point-in-time against dim_customer, so an invoice is attributed to the
-      customer record in force on its invoice_date rather than to the current
-      one. Row count matches stg_invoices exactly; see
-      assert_fct_invoice_no_fanout.
+      One row per invoice issued. The customer key is resolved point-in-time
+      against dim_customer, so an invoice is attributed to the customer record in
+      force on its invoice_date rather than to the customer's current record. Row
+      count matches stg_invoices exactly; see assert_fct_invoice_no_fanout.
+    config:
+      meta:
+        owner: data-team
+        contains_pii: false
     columns:
       - name: invoice_sk
         description: Surrogate key, md5 of invoice_id. Grain of the table.
@@ -202,83 +242,118 @@ models:
           - not_null
       - name: customer_sk
         description: >
-          Point-in-time foreign key into dim_customer, matched on
-          invoice_date between valid_from and valid_to. Null only for invoices
-          whose customer_id does not exist in the source, which
-          has_valid_customer already marks; assert_fct_invoice_customer_sk_resolves
-          pins that as the only cause.
+          Point-in-time foreign key into dim_customer, matched on invoice_date
+          between valid_from and valid_to. Null only for invoices whose
+          customer_id does not exist in the customer source, which
+          has_valid_customer already marks;
+          assert_fct_invoice_customer_sk_resolves pins that as the only cause.
         tests:
           - relationships:
-              to: ref('dim_customer')
-              field: customer_sk
+              arguments:
+                to: ref('dim_customer')
+                field: customer_sk
       - name: customer_id
-        description: Natural customer key as written on the invoice, orphans included.
+        description: >
+          Natural customer key as written on the invoice. Orphans are retained:
+          124 invoices name a customer that does not exist in the customer
+          source, so this column has no relationships test by design. Filter on
+          has_valid_customer when a question needs only attributable revenue.
         tests:
           - not_null
       - name: subscription_id
         description: Subscription the invoice bills for.
         tests:
           - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_subscriptions')
+                field: subscription_id
       - name: invoice_date
         description: Date the invoice was issued. Drives the point-in-time customer join.
         tests:
           - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_day
       - name: due_date
-        description: Date payment was due.
+        description: Date payment falls due. Overdue status is measured against this.
         tests:
           - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_day
       - name: amount
         description: >
-          Invoiced amount in the invoice currency. Not converted; 287 rows are
-          non-positive and flagged by is_valid_amount rather than dropped.
+          Amount invoiced, in the currency named by the currency column. Not
+          converted to a common currency. 287 rows carry a non-positive amount
+          from the source; they are flagged by is_valid_amount rather than
+          dropped, so any revenue sum should filter on that flag.
         tests:
           - not_null
       - name: currency
-        description: ISO currency code of the invoice.
+        description: ISO currency code the invoice was raised in.
         tests:
           - not_null
           - accepted_values:
-              values: ["USD", "EUR", "GBP"]
+              arguments:
+                values: ["USD", "EUR", "GBP"]
       - name: status
-        description: Invoice lifecycle status as recorded in the source.
+        description: >
+          Invoice lifecycle status as recorded by billing: paid, open, or
+          overdue. This is the source system's own judgement and can disagree
+          with days_overdue.
         tests:
           - not_null
           - accepted_values:
-              values: ["paid", "open", "overdue"]
+              arguments:
+                values: ["paid", "open", "overdue"]
       - name: amount_paid
         description: >
-          Sum of positive payments against this invoice. Null when no payment
-          exists, which is not the same as zero collected against a payment that
-          was refunded.
+          Total collected against this invoice, counting positive payments only.
+          Null when no payment exists at all, which is deliberately different
+          from zero collected against a payment that was reversed.
       - name: last_payment_date
-        description: Most recent payment date against this invoice, null if unpaid.
+        description: Date of the most recent payment against this invoice. Null if never paid.
       - name: payment_count
-        description: Number of payment rows against this invoice, zero if none.
+        description: Number of payments recorded against this invoice, zero if none.
         tests:
           - not_null
       - name: is_valid_amount
-        description: False where the invoiced amount is not positive.
+        description: >
+          False where the invoiced amount is not positive. Data-quality flag, not
+          a business state.
         tests:
           - not_null
       - name: has_valid_customer
-        description: False where customer_id has no match in the customer source.
+        description: >
+          False where the invoice names a customer that does not exist in the
+          customer source. Data-quality flag, not a business state.
         tests:
           - not_null
       - name: is_paid
-        description: True where status is paid.
+        description: True where billing has marked the invoice paid.
         tests:
           - not_null
       - name: days_overdue
         description: >
-          Days late, floored at zero. Settled invoices are aged against their last
-          payment date, unsettled ones against the current date.
+          How late the invoice was settled, or is running, floored at zero. A
+          settled invoice is aged against the date it was actually paid; an
+          unsettled one against the current date. Zero means on time, never
+          missing.
         tests:
           - not_null
 
   - name: fct_payment
     description: >
-      Payment fact, one row per payment, keyed to the invoice it settles. Every
-      payment in the source resolves to an invoice, so the join is inner.
+      One row per payment received, keyed to the invoice it settles. Every
+      payment in the source resolves to an invoice, so the join to fct_invoice is
+      inner and no payment is lost.
+    config:
+      meta:
+        owner: data-team
+        contains_pii: false
     columns:
       - name: payment_sk
         description: Surrogate key, md5 of payment_id. Grain of the table.
@@ -291,103 +366,145 @@ models:
           - unique
           - not_null
       - name: invoice_sk
-        description: Foreign key into fct_invoice, taken from that model directly.
+        description: Foreign key into fct_invoice, carried from that model directly.
         tests:
           - not_null
           - relationships:
-              to: ref('fct_invoice')
-              field: invoice_sk
+              arguments:
+                to: ref('fct_invoice')
+                field: invoice_sk
       - name: invoice_id
         description: Natural key of the settled invoice.
         tests:
           - not_null
+          - relationships:
+              arguments:
+                to: ref('fct_invoice')
+                field: invoice_id
       - name: customer_id
-        description: Customer the settled invoice belongs to, carried down for convenience.
+        description: >
+          Customer the settled invoice belongs to, carried down so payments can
+          be aggregated without a join. Inherits the orphan-invoice defect: 120
+          payments settle an invoice whose customer does not exist in the
+          customer source, so this column has no relationships test by design.
         tests:
           - not_null
       - name: paid_date
-        description: Date the payment landed.
+        description: Date the payment was received.
         tests:
           - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_day
       - name: amount
-        description: Payment amount. 227 rows are non-positive and flagged, not dropped.
+        description: >
+          Amount paid. 227 rows are non-positive in the source, representing
+          reversals and bad records indiscriminately; they are flagged by
+          is_valid_amount rather than dropped.
         tests:
           - not_null
       - name: method
-        description: Payment instrument.
+        description: Instrument the payment was made with.
         tests:
           - not_null
           - accepted_values:
-              values: ["card", "ach", "wire", "check"]
+              arguments:
+                values: ["card", "ach", "wire", "check"]
       - name: is_valid_amount
-        description: False where the payment amount is not positive.
+        description: False where the payment amount is not positive. Data-quality flag.
         tests:
           - not_null
       - name: days_to_payment
         description: >
-          Days from invoice_date to paid_date. Can be negative where the source
-          records a payment before its invoice date.
+          Days from the invoice date to the payment date, a collection-speed
+          measure. Can be negative where the source records a payment dated
+          before its own invoice.
         tests:
           - not_null
 
   - name: fct_usage_daily
     description: >
-      Daily usage rollup, one row per customer per active day. Incremental with a
-      three-day lookback window and a delete+insert strategy, so reprocessing a
-      day replaces it rather than duplicating it. The model header explains the
+      One row per customer per day on which they generated any product usage.
+      Days with no activity are absent rather than zero-filled, so any average
+      over this table must choose its own denominator deliberately. Incremental
+      with a three-day lookback and a merge strategy, so a reprocessed day is
+      updated in place instead of duplicated; the model header explains the
       late-arriving-data tradeoff behind that choice.
+    config:
+      meta:
+        owner: data-team
+        contains_pii: false
     columns:
       - name: customer_id
         description: Natural customer key. Half of the composite grain.
         tests:
           - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_customers')
+                field: customer_id
       - name: usage_date
-        description: Calendar day the events fell on. Half of the composite grain.
-        tests:
-          - not_null
-      - name: customer_sk
-        description: >
-          Point-in-time foreign key into dim_customer, matched on usage_date, so
-          usage is attributed to the tier in force that day.
+        description: Calendar day the activity fell on. Half of the composite grain.
         tests:
           - not_null
           - relationships:
-              to: ref('dim_customer')
-              field: customer_sk
+              arguments:
+                to: ref('dim_date')
+                field: date_day
+      - name: customer_sk
+        description: >
+          Point-in-time foreign key into dim_customer, matched on usage_date, so
+          a day's usage is attributed to the plan tier in force that day rather
+          than the current one.
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_customer')
+                field: customer_sk
       - name: event_count_total
-        description: Sum of event_count across every event type for the day.
+        description: All product interactions the customer generated that day, across every event type.
         tests:
           - not_null
       - name: active_event_types
-        description: Distinct event types the customer touched that day, 1 to 5.
+        description: >
+          How many of the five event types the customer touched that day, 1 to 5.
+          A breadth-of-use measure: a customer down to one event type is
+          disengaging even if their total count holds up.
         tests:
           - not_null
       - name: api_call_events
-        description: Events of type api_call for the day, zero if none.
+        description: Programmatic API calls that day, zero if none.
         tests:
           - not_null
       - name: dashboard_view_events
-        description: Events of type dashboard_view for the day, zero if none.
+        description: Dashboard views that day, zero if none.
         tests:
           - not_null
       - name: export_events
-        description: Events of type export for the day, zero if none.
+        description: Data exports that day, zero if none.
         tests:
           - not_null
       - name: login_events
-        description: Events of type login for the day, zero if none.
+        description: Logins that day, zero if none.
         tests:
           - not_null
       - name: query_run_events
-        description: Events of type query_run for the day, zero if none.
+        description: Queries run that day, zero if none.
         tests:
           - not_null
 
   - name: fct_support_ticket
     description: >
-      Support ticket fact, one row per ticket. Unresolved tickets are retained
-      with a null resolution_hours, since they are the population that matters
-      most for churn risk.
+      One row per support ticket raised. Unresolved tickets are retained with a
+      null resolved_at and null resolution_hours, since open tickets are the
+      population that matters most for churn risk and dropping them would bias
+      every support measure optimistic.
+    config:
+      meta:
+        owner: data-team
+        contains_pii: false
     columns:
       - name: ticket_sk
         description: Surrogate key, md5 of ticket_id. Grain of the table.
@@ -402,56 +519,74 @@ models:
       - name: customer_sk
         description: >
           Point-in-time foreign key into dim_customer, matched on the date the
-          ticket was opened.
+          ticket was opened, so a ticket sits against the tier the customer held
+          when they raised it.
         tests:
           - not_null
           - relationships:
-              to: ref('dim_customer')
-              field: customer_sk
+              arguments:
+                to: ref('dim_customer')
+                field: customer_sk
       - name: customer_id
-        description: Natural customer key.
+        description: Natural key of the customer who raised the ticket.
         tests:
           - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_customers')
+                field: customer_id
       - name: opened_at
-        description: Timestamp the ticket was opened.
+        description: Timestamp the ticket was raised.
         tests:
           - not_null
       - name: opened_date
-        description: Calendar day of opened_at, for joining to dim_date.
+        description: Calendar day of opened_at, for joining to the date spine.
         tests:
           - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_day
       - name: resolved_at
-        description: Timestamp the ticket was resolved, null while still open.
+        description: Timestamp support closed the ticket. Null while it is still open.
       - name: priority
-        description: Ticket priority as recorded by support.
+        description: Severity support assigned the ticket at triage.
         tests:
           - not_null
           - accepted_values:
-              values: ["low", "medium", "high", "urgent"]
+              arguments:
+                values: ["low", "medium", "high", "urgent"]
       - name: category
-        description: Ticket category.
+        description: Subject area of the ticket, for example billing or technical.
         tests:
           - not_null
       - name: satisfaction_score
         description: >
-          Post-resolution CSAT, 1 to 5. Null where unrated, deliberately not
-          zero-filled.
+          Customer satisfaction rating given after resolution, 1 to 5. Null where
+          the customer never rated the ticket, which is deliberately distinct
+          from rating it badly and must not be zero-filled.
       - name: is_resolved
-        description: True where resolved_at is set.
+        description: True once support has closed the ticket.
         tests:
           - not_null
       - name: resolution_hours
         description: >
-          Hours from opened_at to resolved_at, null while the ticket is open.
-          Never negative.
+          Hours support took to close the ticket. Null while the ticket is open,
+          so an average over this column silently excludes open tickets. Never
+          negative.
 
   - name: mart_customer_health
     description: >
       One row per current customer, combining revenue, usage momentum, support
-      load and billing friction. This is the model business questions land on
-      first. Every window in it is anchored to as_of_date, the latest usage date
-      in the warehouse, rather than to the calendar, so results do not decay as
-      the dataset ages.
+      load and billing friction into a single churn risk assessment. This is the
+      model business questions about customer health, churn or account status
+      land on first. Every window in it is measured against as_of_date, the
+      latest usage date present in the warehouse, rather than against the
+      calendar, so results do not decay as the dataset ages.
+    config:
+      meta:
+        owner: data-team
+        contains_pii: true
     columns:
       - name: customer_sk
         description: Surrogate key of the customer's current dim_customer row.
@@ -459,29 +594,39 @@ models:
           - unique
           - not_null
           - relationships:
-              to: ref('dim_customer')
-              field: customer_sk
+              arguments:
+                to: ref('dim_customer')
+                field: customer_sk
       - name: customer_id
-        description: Natural customer key. Unique here, unlike in dim_customer.
+        description: >
+          Natural customer key. Unique in this table, unlike in dim_customer,
+          because only the customer's current record is carried through.
         tests:
           - unique
           - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_customer')
+                field: customer_id
       - name: customer_name
         description: Legal account name.
+        meta:
+          is_pii: true
         tests:
           - not_null
       - name: plan_tier
-        description: The customer's current plan tier.
+        description: The plan tier the customer is on today.
         tests:
           - not_null
           - accepted_values:
-              values: ["starter", "growth", "enterprise"]
+              arguments:
+                values: ["starter", "growth", "enterprise"]
       - name: industry
-        description: Customer industry.
+        description: Industry the customer operates in.
         tests:
           - not_null
       - name: region
-        description: Sales region.
+        description: Sales region the account belongs to.
         tests:
           - not_null
       - name: country
@@ -489,89 +634,123 @@ models:
       - name: employee_count
         description: Reported headcount, null where the source did not provide one.
       - name: account_manager_id
-        description: Sales rep who owns the account.
+        description: Sales rep who owns the account and would run any retention play.
+        tests:
+          - relationships:
+              arguments:
+                to: ref('dim_sales_rep')
+                field: rep_id
       - name: as_of_date
         description: >
           The date every window in this row is measured against: the latest
-          usage_date present in the warehouse. Identical on every row.
+          usage_date present in the warehouse. Identical on every row. Use this,
+          not the system date, whenever a question says today or currently.
         tests:
           - not_null
       - name: customer_since
         description: >
-          Earliest subscription start date, falling back to signup_date for a
+          When the commercial relationship began, taken as the earliest
+          subscription start date and falling back to the signup date for a
           customer who has never held a subscription.
         tests:
           - not_null
       - name: mrr
         description: >
-          Monthly recurring revenue: sum of MRR across active subscriptions only.
-          Paused and churned subscriptions contribute zero. Zero, not null, for a
-          customer with no active subscription.
+          Monthly recurring revenue committed across the customer's active
+          subscriptions. Paused and churned subscriptions contribute nothing. A
+          customer with no active subscription is zero, not null.
         tests:
           - not_null
       - name: arr
-        description: Annual recurring revenue, mrr multiplied by 12.
+        description: >
+          Annualised recurring revenue from currently active subscriptions,
+          twelve times mrr. Excludes one-time charges and churned subscriptions,
+          so it will not reconcile to invoiced revenue.
         tests:
           - not_null
       - name: usage_trend_30d
         description: >
-          Change in average daily events between the last 30 days and the 30 days
-          before that, as a fraction of the earlier average. -0.5 means usage
-          halved. The average divides by the 30-day window length, not by the
-          number of active days, so a customer going quiet shows up as a decline.
-          Null when the earlier window had no activity to compare against.
+          Whether product usage is growing or shrinking over the last month:
+          the change in average daily activity between the most recent 30 days
+          and the 30 days before that, as a fraction of the earlier average.
+          Minus 0.5 means usage halved. The average divides by the full window
+          length, not by the number of days the customer was active, so a
+          customer going quiet registers as a decline rather than hiding behind a
+          flat per-active-day rate. Null when the earlier window had no activity
+          to compare against, which is not the same as no change.
       - name: usage_trend_90d
-        description: Same measure as usage_trend_30d over adjacent 90-day windows.
+        description: >
+          The same measure as usage_trend_30d over adjacent 90-day windows. The
+          slower signal, and the one the churn score uses, because a quarter of
+          decline is a trend where a month of it can be a holiday.
       - name: last_usage_date
-        description: Most recent day the customer generated any usage event.
+        description: The most recent day the customer did anything in the product at all.
       - name: days_since_last_activity
         description: >
-          Days from last_usage_date to as_of_date. Measured from customer_since
-          for a customer who has never generated a usage event.
+          How long the account has been dormant, counted from last_usage_date to
+          as_of_date. For a customer who has never generated a usage event it is
+          measured from customer_since, so a long-standing account that never
+          onboarded scores as dormant rather than as missing.
         tests:
           - not_null
       - name: open_tickets
-        description: Support tickets with no resolved_at. Zero, not null, when none.
+        description: >
+          Support tickets the customer currently has unresolved. Zero, not null,
+          when they have none.
         tests:
           - not_null
       - name: tickets_last_90d
-        description: Tickets opened in the 90 days up to as_of_date.
+        description: >
+          Support tickets the customer raised in the 90 days up to as_of_date, a
+          measure of recent support burden regardless of whether they were
+          resolved.
         tests:
           - not_null
       - name: avg_ticket_resolution_hours
         description: >
-          Mean resolution time across the customer's resolved tickets. Null where
-          none have been resolved; open tickets are excluded rather than counted
-          as zero.
+          How long support has typically taken to close this customer's tickets.
+          Null where none have been resolved yet; open tickets are excluded
+          rather than counted as zero, so this reads optimistic for a customer
+          whose worst tickets are still open.
       - name: avg_satisfaction_score
         description: >
-          Mean CSAT, 1 to 5, across rated tickets. Null where the customer has
-          never rated one, which is deliberately distinct from rating badly.
+          Average satisfaction the customer has reported after ticket
+          resolutions, 1 to 5. Null where they have never rated one, which is
+          deliberately distinct from rating badly.
       - name: invoice_overdue_count
-        description: Unpaid invoices whose due_date has passed as of as_of_date.
+        description: >
+          How many of the customer's invoices are unpaid past their due date as
+          of as_of_date.
         tests:
           - not_null
       - name: overdue_amount
         description: >
-          Sum of those invoices' amounts, restricted to amounts staging judged
-          valid so a defective non-positive row cannot net down a real balance.
+          Money the customer owes past due, summing those overdue invoices.
+          Restricted to amounts staging judged valid, so a defective non-positive
+          invoice cannot net down a real outstanding balance.
         tests:
           - not_null
       - name: churn_risk_score
         description: >
-          Rules-based churn risk, 0 to 100. This is a deterministic weighted sum
-          of five hand-chosen boolean signals, not a machine-learning model and
-          not a calibrated probability: sustained 90-day usage decline steeper
-          than 20 percent (30), no activity in over 14 days (20), any overdue
-          invoice (20), more than 5 tickets in 90 days (15), and mean CSAT below
-          3.0 (15). The weights are judgement, not fitted parameters.
+          How likely the account is judged to be at risk of leaving, 0 to 100.
+          This is a deterministic rules-based score, not a machine-learning
+          prediction and not a calibrated probability. It is the sum of five
+          hand-chosen signals, each contributing its full weight or nothing:
+          90-day usage trend below minus 0.2, meaning usage fell more than 20
+          percent (30 points); no activity for more than 14 days (20 points); one
+          or more overdue invoices (20 points); more than 5 tickets raised in the
+          last 90 days (15 points); and average satisfaction below 3.0 (15
+          points). The weights are analyst judgement, not fitted parameters, and
+          the score is reproducible from the columns in this table.
         tests:
           - not_null
       - name: churn_risk_band
         description: >
-          Bucketed churn_risk_score: high at 60 and above, medium from 30 to 59,
-          low below 30.
+          The churn_risk_score bucketed for triage: high at 60 and above, medium
+          from 30 to 59, low below 30. High is the population a retention play
+          should target.
         tests:
           - not_null
           - accepted_values:
-              values: ["high", "medium", "low"]
+              arguments:
+                values: ["high", "medium", "low"]

@@ -25,3 +25,6 @@ warehouse/.user.yml
 .DS_Store
 
 data/_state/
+
+# Agent worktrees, created transiently by parallel task execution
+.claude/worktrees/
