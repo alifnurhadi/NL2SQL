@@ -1,0 +1,963 @@
+# InsightLayer semantic catalog
+#
+# The contract between natural language and SQL. Descriptions are kept in sync
+# with warehouse/models/marts/schema.yml; T30 verifies they agree. Staging and
+# raw tables are deliberately absent: the agent must never query them, and
+# engine/guards.py uses this file as its table allowlist.
+version: 1
+database: warehouse.duckdb
+default_schema: marts
+
+global_context:
+  business_definitions:
+    - "Fiscal quarters do NOT align with calendar quarters. The fiscal year starts 1 February, so fiscal Q1 is February through April. Use fiscal_quarter only when the question says fiscal explicitly; otherwise use the calendar quarter column."
+    - "An active customer has at least one subscription with status = 'active'. A customer row existing in dim_customer does not by itself mean the customer is active."
+    - "Current date for analysis is the max usage_date in the warehouse, not the system date. mart_customer_health.as_of_date holds it, and it is 2026-08-01. Any question saying today, now, currently, or this month should be anchored to that date."
+    - "MRR is committed monthly recurring revenue from active subscriptions. ARR is exactly MRR multiplied by 12. Neither reconciles to invoiced revenue, which includes one-time charges and excludes unbilled commitments."
+    - "Churn risk is a deterministic rules-based score, not a machine learning prediction and not a probability."
+    - "The customer base is 800 current customers. dim_customer holds 895 rows because it is a type 2 dimension carrying tier history."
+  query_conventions:
+    - "Always query the marts schema. Never query staging or raw tables."
+    - "Money columns are decimal and already in the currency named by their own currency column where one exists. Do not convert currencies. mrr, arr and overdue_amount are USD."
+    - "When filtering plan tier, values are lowercase: starter, growth, enterprise. The same applies to industry, region, status, priority and churn_risk_band."
+    - "For any question about a customer's current state, prefer mart_customer_health. It is one row per customer and needs no validity-window filter."
+    - "When joining to dim_customer directly, always filter is_current = true or constrain the date between valid_from and valid_to. Joining on customer_id alone fans out rows for customers with tier history."
+    - "Prefer the pre-aggregated columns in mart_customer_health over recomputing them from the fact tables. They encode decisions about null handling and window length that a fresh aggregate will get wrong."
+
+tables:
+  - name: mart_customer_health
+    description: >
+      One row per current customer with revenue, usage, support, and billing
+      signals combined into a churn risk assessment. This is the primary table
+      for any question about customer health, churn, or account status.
+    grain: one row per customer_id
+    business_owner: revenue-operations
+    refresh: daily
+    row_count_estimate: 800
+    joins:
+      - "mart_customer_health.customer_sk = dim_customer.customer_sk"
+      - "mart_customer_health.customer_id = fct_invoice.customer_id"
+      - "mart_customer_health.customer_id = fct_usage_daily.customer_id"
+      - "mart_customer_health.customer_id = fct_support_ticket.customer_id"
+      - "mart_customer_health.account_manager_id = dim_sales_rep.rep_id"
+    columns:
+      - name: customer_sk
+        type: varchar
+        description: Surrogate key of the customer's current dim_customer row.
+        synonyms: ["customer surrogate key", "customer key"]
+        is_pii: false
+      - name: customer_id
+        type: varchar
+        description: >
+          Natural customer key. Unique in this table, unlike in dim_customer,
+          because only the customer's current record is carried through.
+        synonyms: ["customer", "account id", "customer number", "account number"]
+        is_pii: false
+      - name: customer_name
+        type: varchar
+        description: Legal account name.
+        synonyms: ["customer", "account", "company", "company name", "client", "account name", "who"]
+        is_pii: true
+      - name: plan_tier
+        type: varchar
+        description: >
+          The plan tier the customer is on today. Lowercase. Enterprise is the highest
+          tier, then growth, then starter.
+        synonyms: ["tier", "plan", "subscription tier", "plan level", "package", "contract tier"]
+        allowed_values: ["starter", "growth", "enterprise"]
+        is_pii: false
+      - name: industry
+        type: varchar
+        description: >
+          Industry the customer operates in. 'unknown' where the source was blank, so
+          exclude it explicitly when ranking industries.
+        synonyms: ["sector", "vertical", "market", "line of business"]
+        allowed_values: ["education", "energy", "financial services", "healthcare", "logistics", "manufacturing", "media", "retail", "software", "telecommunications", "unknown"]
+        is_pii: false
+      - name: region
+        type: varchar
+        description: >
+          Sales region the account belongs to. namer is North America, emea is
+          Europe/Middle East/Africa, apac is Asia Pacific, latam is Latin America.
+        synonyms: ["geo", "territory", "area", "geography", "location"]
+        allowed_values: ["apac", "emea", "latam", "namer", "unknown"]
+        is_pii: false
+      - name: country
+        type: varchar
+        description: Country of the billing address, lowercase.
+        synonyms: ["nation", "billing country"]
+        is_pii: false
+      - name: employee_count
+        type: integer
+        description: >
+          Reported headcount at the customer, a proxy for account size. Null where the
+          source did not provide one, so filters on it silently drop those customers.
+        synonyms: ["headcount", "size", "company size", "number of employees", "staff count"]
+        is_pii: false
+      - name: account_manager_id
+        type: varchar
+        description: Sales rep who owns the account and would run any retention play.
+        synonyms: ["account manager", "owner", "rep", "sales rep", "csm", "who owns the account"]
+        is_pii: false
+      - name: as_of_date
+        type: date
+        description: >
+          The date every window in this row is measured against: the latest
+          usage_date present in the warehouse. Identical on every row. Use this,
+          not current_date, whenever a question says today or currently.
+        synonyms: ["as of", "reporting date", "snapshot date", "today", "current date"]
+        is_pii: false
+      - name: customer_since
+        type: date
+        description: >
+          When the commercial relationship began, taken as the earliest
+          subscription start date and falling back to the signup date for a
+          customer who has never held a subscription.
+        synonyms: ["tenure", "start date", "customer age", "signup", "onboarded", "how long a customer"]
+        is_pii: false
+      - name: mrr
+        type: decimal(38,2)
+        description: >
+          Monthly recurring revenue committed across the customer's active
+          subscriptions, in USD. Paused and churned subscriptions contribute
+          nothing. Zero, not null, for a customer with no active subscription.
+        synonyms: ["MRR", "monthly recurring revenue", "monthly revenue", "monthly run rate", "monthly spend", "monthly value"]
+        is_pii: false
+      - name: arr
+        type: decimal(38,2)
+        description: >
+          Annualized recurring revenue from currently active subscriptions.
+          Equals mrr * 12. Excludes one-time charges and churned subscriptions,
+          so it will not reconcile to invoiced revenue.
+        synonyms: ["ARR", "annual recurring revenue", "annual revenue", "yearly revenue", "annual contract value", "account value", "revenue"]
+        is_pii: false
+      - name: usage_trend_30d
+        type: double
+        description: >
+          Whether product usage is growing or shrinking over the last month: the
+          change in average daily activity between the most recent 30 days and the 30
+          days before that, as a fraction of the earlier average. -0.5 means usage
+          halved, 0.2 means it grew a fifth. The average divides by the full window
+          length, not by the number of days the customer was active, so a customer
+          going quiet registers as a decline rather than hiding behind a flat per-
+          active-day rate. Null when the earlier window had no activity to compare
+          against, which is not the same as no change.
+        synonyms: ["usage trend", "30 day trend", "monthly usage change", "usage growth", "engagement trend", "usage momentum"]
+        is_pii: false
+      - name: usage_trend_90d
+        type: double
+        description: >
+          The same measure as usage_trend_30d over adjacent 90-day windows. The
+          slower signal, and the one churn_risk_score uses, because a quarter of
+          decline is a trend where a month of it can be a holiday.
+        synonyms: ["90 day trend", "quarterly usage change", "usage decline", "declining usage", "long term usage trend"]
+        is_pii: false
+      - name: last_usage_date
+        type: date
+        description: The most recent day the customer did anything in the product at all.
+        synonyms: ["last active", "last seen", "last activity", "most recent usage", "last login"]
+        is_pii: false
+      - name: days_since_last_activity
+        type: bigint
+        description: >
+          How long the account has been dormant, counted from last_usage_date to
+          as_of_date. For a customer who has never generated a usage event it is
+          measured from customer_since, so a long-standing account that never
+          onboarded scores as dormant rather than as missing.
+        synonyms: ["dormancy", "days inactive", "days since last login", "days quiet", "inactivity", "how long since they used it"]
+        is_pii: false
+      - name: open_tickets
+        type: bigint
+        description: >
+          Support tickets the customer currently has unresolved. Zero, not null,
+          when they have none.
+        synonyms: ["open tickets", "unresolved tickets", "outstanding tickets", "open cases", "pending issues"]
+        is_pii: false
+      - name: tickets_last_90d
+        type: bigint
+        description: >
+          Support tickets the customer raised in the 90 days up to as_of_date,
+          resolved or not. The support-burden signal used by churn_risk_score.
+        synonyms: ["recent tickets", "ticket volume", "support volume", "tickets this quarter", "support load", "number of tickets"]
+        is_pii: false
+      - name: avg_ticket_resolution_hours
+        type: double
+        description: >
+          How long support has typically taken to close this customer's tickets.
+          Null where none have been resolved yet; open tickets are excluded
+          rather than counted as zero, so this reads optimistic for a customer
+          whose worst tickets are still open.
+        synonyms: ["resolution time", "time to resolve", "average resolution", "how fast tickets close", "support responsiveness"]
+        is_pii: false
+      - name: avg_satisfaction_score
+        type: double
+        description: >
+          Average satisfaction the customer has reported after ticket
+          resolutions, 1 to 5, where 5 is best. Null where they have never rated
+          one, which is deliberately distinct from rating badly.
+        synonyms: ["CSAT", "satisfaction", "customer satisfaction", "satisfaction score", "happiness", "rating"]
+        is_pii: false
+      - name: invoice_overdue_count
+        type: bigint
+        description: >
+          How many of the customer's invoices are unpaid past their due date as
+          of as_of_date.
+        synonyms: ["overdue invoices", "late invoices", "past due count", "unpaid invoices", "delinquent invoices"]
+        is_pii: false
+      - name: overdue_amount
+        type: decimal(38,2)
+        description: >
+          Money the customer owes past due, in USD, summing those overdue
+          invoices. Restricted to amounts staging judged valid, so a defective
+          non-positive invoice cannot net down a real outstanding balance.
+        synonyms: ["overdue amount", "past due balance", "arrears", "outstanding balance", "amount owed", "debt", "receivables at risk"]
+        is_pii: false
+      - name: churn_risk_score
+        type: integer
+        description: >
+          How likely the account is judged to be at risk of leaving, 0 to 100.
+          This is a deterministic rules-based score, not a machine-learning
+          prediction and not a calibrated probability. It is the sum of five
+          hand-chosen signals, each contributing its full weight or nothing:
+          90-day usage trend below -0.2, meaning usage fell more than 20 percent
+          (30 points); no activity for more than 14 days (20 points); one or more
+          overdue invoices (20 points); more than 5 tickets in the last 90 days
+          (15 points); and average satisfaction below 3.0 (15 points). The
+          weights are analyst judgement, not fitted parameters.
+        synonyms: ["churn score", "risk score", "churn risk", "attrition score", "how likely to churn", "health score"]
+        is_pii: false
+      - name: churn_risk_band
+        type: varchar
+        description: >
+          Bucketed churn risk. Values: high (score >= 60), medium (30-59), low (< 30).
+          High is the population a retention play should target.
+        synonyms: ["churn risk", "at risk", "risk level", "risk category", "risk band", "risk bucket", "high risk"]
+        allowed_values: ["high", "medium", "low"]
+        is_pii: false
+    metrics:
+      total_arr: "sum(arr)"
+      total_mrr: "sum(mrr)"
+      at_risk_arr: "sum(arr) filter (where churn_risk_band = 'high')"
+      at_risk_customer_count: "count(*) filter (where churn_risk_band = 'high')"
+      avg_churn_score: "avg(churn_risk_score)"
+      avg_arr_per_customer: "avg(arr)"
+      total_overdue: "sum(overdue_amount)"
+      dormant_customer_count: "count(*) filter (where days_since_last_activity > 14)"
+    example_questions:
+      - "Which enterprise customers are at high churn risk?"
+      - "How much ARR is at risk this quarter?"
+      - "What is the average churn score by industry?"
+      - "Show me the top 10 customers by ARR that have declining usage."
+      - "Which accounts have gone quiet for more than 30 days?"
+      - "How much overdue money is sitting with high risk customers?"
+      - "Break down customer count and ARR by plan tier and risk band."
+    caveats:
+      - "Churn risk is a deterministic rules-based score, not a machine learning prediction. Do not describe it as a probability or a likelihood percentage."
+      - "Customers with no usage history have null usage trends, not zero. An average over usage_trend_90d silently excludes them."
+      - "ARR counts only active subscriptions and will not reconcile to invoiced revenue in fct_invoice."
+      - "This table holds current customers only. Customers who have fully churned are not here, so it cannot answer questions about historical churn rate."
+      - "avg_satisfaction_score and avg_ticket_resolution_hours are null for customers who never rated or never had a ticket resolved. Null is not a bad score."
+
+  - name: dim_customer
+    description: >
+      One row per customer per plan-tier validity window. Slowly-changing
+      dimension type 2 tracking plan tier history, so a customer who upgrades
+      appears more than once. Use this only when the question is about history or
+      about a tier at a past point in time; for current state use
+      mart_customer_health.
+    grain: one row per customer_id per plan-tier validity window
+    business_owner: data-team
+    refresh: daily
+    row_count_estimate: 895
+    joins:
+      - "dim_customer.customer_sk = fct_invoice.customer_sk"
+      - "dim_customer.customer_sk = fct_usage_daily.customer_sk"
+      - "dim_customer.customer_sk = fct_support_ticket.customer_sk"
+      - "dim_customer.account_manager_id = dim_sales_rep.rep_id"
+    columns:
+      - name: customer_sk
+        type: varchar
+        description: >
+          Surrogate key, md5 of customer_id and valid_from. This is the grain of
+          the table and the only column that is unique in it.
+        synonyms: ["customer surrogate key", "customer key"]
+        is_pii: false
+      - name: customer_id
+        type: varchar
+        description: >
+          Natural key. Deliberately not unique: a customer with tier history has
+          one row per period. Join to it only alongside a validity-window filter.
+        synonyms: ["customer", "account id", "customer number"]
+        is_pii: false
+      - name: customer_name
+        type: varchar
+        description: Legal account name, title-cased.
+        synonyms: ["customer", "account", "company", "company name", "client"]
+        is_pii: true
+      - name: industry
+        type: varchar
+        description: Customer industry, lowercase. 'unknown' where the source was blank.
+        synonyms: ["sector", "vertical", "market"]
+        is_pii: false
+      - name: region
+        type: varchar
+        description: Sales region, lowercase. 'unknown' where the source was blank.
+        synonyms: ["geo", "territory", "geography"]
+        allowed_values: ["apac", "emea", "latam", "namer", "unknown"]
+        is_pii: false
+      - name: country
+        type: varchar
+        description: Country of the billing address, lowercase.
+        synonyms: ["nation", "billing country"]
+        is_pii: false
+      - name: employee_count
+        type: integer
+        description: Reported headcount. Null where the source did not provide one.
+        synonyms: ["headcount", "company size", "size"]
+        is_pii: false
+      - name: signup_date
+        type: date
+        description: Date the customer first signed up. Constant across a customer's rows.
+        synonyms: ["signup", "registration date", "joined"]
+        is_pii: false
+      - name: plan_tier
+        type: varchar
+        description: The plan tier in force during this row's validity window.
+        synonyms: ["tier", "plan", "plan level", "historical tier"]
+        allowed_values: ["starter", "growth", "enterprise"]
+        is_pii: false
+      - name: account_manager_id
+        type: varchar
+        description: >
+          Sales rep who owns the account. Taken from the current customer
+          snapshot, so it does not vary across a customer's historical rows even
+          if account ownership changed.
+        synonyms: ["account manager", "rep", "sales rep", "owner"]
+        is_pii: false
+      - name: valid_from
+        type: date
+        description: First date this tier was in force, inclusive.
+        synonyms: ["effective from", "valid from", "start of window"]
+        is_pii: false
+      - name: valid_to
+        type: date
+        description: >
+          Last date this tier was in force, inclusive. The open row carries the
+          sentinel 9999-12-31 rather than null, so a between predicate needs no
+          special case.
+        synonyms: ["effective to", "valid to", "end of window", "expiry"]
+        is_pii: false
+      - name: is_current
+        type: boolean
+        description: True on the open row. Exactly one row per customer_id has it set.
+        synonyms: ["current", "latest", "active record", "current record"]
+        is_pii: false
+    metrics:
+      current_customer_count: "count(*) filter (where is_current)"
+      customers_who_changed_tier: "count(distinct customer_id) filter (where not is_current)"
+    example_questions:
+      - "How many customers upgraded from starter to growth?"
+      - "What plan tier was customer C0042 on in March 2025?"
+      - "Which customers have changed plan tier at all?"
+      - "How many customers are currently on the enterprise tier?"
+    caveats:
+      - "customer_id is not unique here. Any count of customers must use count(distinct customer_id) or filter is_current = true, or it will overcount customers who changed tier."
+      - "account_manager_id reflects current ownership on every historical row, so it cannot answer who owned the account at a past date."
+      - "The 895 rows cover 800 distinct customers. The difference is tier history, not extra customers."
+
+  - name: dim_product
+    description: >
+      One row per product in the catalogue. Type 1 dimension with no history, so
+      a price change overwrites the old value.
+    grain: one row per product_id
+    business_owner: product
+    refresh: daily
+    row_count_estimate: 12
+    joins:
+      - "dim_product.product_id = stg_subscriptions.product_id"
+    columns:
+      - name: product_sk
+        type: varchar
+        description: Surrogate key, md5 of product_id. Grain of the table.
+        synonyms: ["product key", "product surrogate key"]
+        is_pii: false
+      - name: product_id
+        type: varchar
+        description: >
+          Natural key, for example P001.
+        synonyms: ["product code", "sku", "product number"]
+        is_pii: false
+      - name: product_name
+        type: varchar
+        description: Display name of the product as it appears on an invoice line.
+        synonyms: ["product", "item", "offering", "name"]
+        is_pii: false
+      - name: product_line
+        type: varchar
+        description: Product family the product belongs to, lowercase.
+        synonyms: ["family", "product family", "category", "product category", "module"]
+        allowed_values: ["platform", "analytics", "automation", "support"]
+        is_pii: false
+      - name: list_price_monthly
+        type: decimal(18,2)
+        description: >
+          Published monthly list price in USD, before any negotiated discount.
+          What a customer actually pays is the subscription MRR, not this.
+        synonyms: ["list price", "price", "rack rate", "sticker price", "monthly price"]
+        is_pii: false
+    metrics:
+      product_count: "count(*)"
+      avg_list_price: "avg(list_price_monthly)"
+    example_questions:
+      - "What products are in the analytics product line?"
+      - "What is the list price of each product?"
+      - "How many products do we sell?"
+    caveats:
+      - "list_price_monthly is the published price, not realised revenue. Never sum it to estimate revenue; use mrr or arr instead."
+      - "There is no product foreign key on the fact tables, so revenue cannot be attributed to a product without going through the subscription grain."
+
+  - name: dim_sales_rep
+    description: >
+      One row per sales representative. Type 1 dimension; rep attributes are not
+      versioned, so a territory change overwrites the old region.
+    grain: one row per rep_id
+    business_owner: sales-operations
+    refresh: daily
+    row_count_estimate: 25
+    joins:
+      - "dim_sales_rep.rep_id = mart_customer_health.account_manager_id"
+      - "dim_sales_rep.rep_id = dim_customer.account_manager_id"
+    columns:
+      - name: sales_rep_sk
+        type: varchar
+        description: Surrogate key, md5 of rep_id. Grain of the table.
+        synonyms: ["rep key", "sales rep key"]
+        is_pii: false
+      - name: rep_id
+        type: varchar
+        description: >
+          Natural key. Join target for account_manager_id elsewhere.
+        synonyms: ["rep code", "rep number", "account manager id"]
+        is_pii: false
+      - name: rep_name
+        type: varchar
+        description: Rep full name, title-cased. Names a natural person, not a company.
+        synonyms: ["rep", "sales rep", "account manager", "salesperson", "owner", "who owns"]
+        is_pii: true
+      - name: region
+        type: varchar
+        description: Sales region the rep covers, lowercase.
+        synonyms: ["territory", "geo", "patch", "area"]
+        allowed_values: ["apac", "emea", "latam", "namer"]
+        is_pii: false
+      - name: hire_date
+        type: date
+        description: Date the rep was hired. Used for tenure, not for territory history.
+        synonyms: ["start date", "joined", "tenure"]
+        is_pii: false
+    metrics:
+      rep_count: "count(*)"
+    example_questions:
+      - "Which sales rep owns the most at-risk ARR?"
+      - "How many reps cover the emea region?"
+      - "List reps hired in the last two years."
+    caveats:
+      - "A rep's region is their current territory. A customer in emea may be owned by a rep whose region has since changed, so rep region and customer region can legitimately disagree."
+      - "rep_name is personal data. Avoid returning it in aggregate reporting where a rep id would do."
+
+  - name: dim_date
+    description: >
+      One row per calendar day from 2023-01-01 to 2026-12-31. Date spine covering
+      the full data range plus headroom, so a date join never drops a fact row.
+    grain: one row per calendar day
+    business_owner: data-team
+    refresh: static
+    row_count_estimate: 1461
+    joins:
+      - "dim_date.date_day = fct_invoice.invoice_date"
+      - "dim_date.date_day = fct_usage_daily.usage_date"
+      - "dim_date.date_day = fct_support_ticket.opened_date"
+      - "dim_date.date_day = fct_payment.paid_date"
+    columns:
+      - name: date_day
+        type: date
+        description: The calendar date. Grain of the table.
+        synonyms: ["date", "day", "calendar date"]
+        is_pii: false
+      - name: day_of_week
+        type: bigint
+        description: ISO day number, 1 for Monday through 7 for Sunday.
+        synonyms: ["weekday number", "dow"]
+        is_pii: false
+      - name: day_name
+        type: varchar
+        description: Full English day name, for example Monday.
+        synonyms: ["weekday", "day of week", "day name"]
+        is_pii: false
+      - name: week_start
+        type: date
+        description: >
+          Monday of the ISO week containing date_day. Group by this for weekly
+          reporting.
+        synonyms: ["week", "week beginning", "week commencing", "weekly"]
+        is_pii: false
+      - name: month
+        type: bigint
+        description: Calendar month number, 1 to 12.
+        synonyms: ["month number", "monthly"]
+        is_pii: false
+      - name: month_name
+        type: varchar
+        description: Full English month name, for example January.
+        synonyms: ["month", "month name"]
+        is_pii: false
+      - name: quarter
+        type: bigint
+        description: >
+          Calendar quarter, 1 to 4. This is the default meaning of quarter unless a
+          question says fiscal.
+        synonyms: ["quarter", "calendar quarter", "Q1", "quarterly"]
+        allowed_values: [1, 2, 3, 4]
+        is_pii: false
+      - name: year
+        type: bigint
+        description: Calendar year.
+        synonyms: ["year", "annual", "calendar year"]
+        is_pii: false
+      - name: fiscal_quarter
+        type: bigint
+        description: >
+          Fiscal quarter, 1 to 4, on a fiscal year starting 1 February. FQ1 is
+          February through April, so fiscal and calendar quarters do not line up.
+          Use this only when a question says fiscal explicitly.
+        synonyms: ["fiscal quarter", "FQ", "financial quarter"]
+        allowed_values: [1, 2, 3, 4]
+        is_pii: false
+      - name: is_weekend
+        type: boolean
+        description: True for Saturday and Sunday. No holiday calendar is applied.
+        synonyms: ["weekend", "non-working day"]
+        is_pii: false
+      - name: is_month_end
+        type: boolean
+        description: True on the last calendar day of the month.
+        synonyms: ["month end", "end of month", "EOM"]
+        is_pii: false
+    metrics: {}
+    example_questions:
+      - "How many business days were there in June 2026?"
+      - "What fiscal quarter does 2026-03-15 fall in?"
+      - "Show usage by week for the last quarter."
+    caveats:
+      - "The spine runs to 2026-12-31, past the end of the data. Joining it to a fact table with a left join from dim_date produces empty future dates."
+      - "is_weekend has no holiday calendar behind it, so business-day counts ignore public holidays."
+
+  - name: fct_invoice
+    description: >
+      One row per invoice issued. The customer key is resolved point-in-time
+      against dim_customer, so an invoice is attributed to the customer record in
+      force on its invoice_date rather than to the customer's current record.
+    grain: one row per invoice_id
+    business_owner: finance
+    refresh: daily
+    row_count_estimate: 14000
+    joins:
+      - "fct_invoice.customer_sk = dim_customer.customer_sk"
+      - "fct_invoice.customer_id = mart_customer_health.customer_id"
+      - "fct_invoice.invoice_sk = fct_payment.invoice_sk"
+      - "fct_invoice.invoice_date = dim_date.date_day"
+    columns:
+      - name: invoice_sk
+        type: varchar
+        description: Surrogate key, md5 of invoice_id. Grain of the table.
+        synonyms: ["invoice key", "invoice surrogate key"]
+        is_pii: false
+      - name: invoice_id
+        type: varchar
+        description: >
+          Natural key, the invoice number as billing issued it.
+        synonyms: ["invoice number", "invoice", "bill number"]
+        is_pii: false
+      - name: customer_sk
+        type: varchar
+        description: >
+          Point-in-time foreign key into dim_customer, matched on invoice_date between
+          valid_from and valid_to. Null only for the 124 invoices whose customer does
+          not exist in the source, which has_valid_customer already marks;
+          assert_fct_invoice_customer_sk_resolves pins that as the only cause.
+        synonyms: ["customer key"]
+        is_pii: false
+      - name: customer_id
+        type: varchar
+        description: >
+          Natural customer key as written on the invoice. 124 invoices name a
+          customer that does not exist; filter has_valid_customer when a question
+          needs only attributable revenue.
+        synonyms: ["customer", "account", "billed customer"]
+        is_pii: false
+      - name: subscription_id
+        type: varchar
+        description: Subscription the invoice bills for.
+        synonyms: ["subscription", "contract", "subscription number"]
+        is_pii: false
+      - name: invoice_date
+        type: date
+        description: Date the invoice was issued. Drives the point-in-time customer join.
+        synonyms: ["invoice date", "billed on", "issue date", "billing date"]
+        is_pii: false
+      - name: due_date
+        type: date
+        description: Date payment falls due. Overdue status is measured against this.
+        synonyms: ["due date", "payment due", "deadline"]
+        is_pii: false
+      - name: amount
+        type: decimal(18,2)
+        description: >
+          Amount invoiced, in the currency named by the currency column. Not
+          converted. 287 rows carry a non-positive amount from the source; they
+          are flagged by is_valid_amount rather than dropped, so any revenue sum
+          should filter on that flag.
+        synonyms: ["invoice amount", "invoiced", "billed amount", "value", "total"]
+        is_pii: false
+      - name: currency
+        type: varchar
+        description: ISO currency code the invoice was raised in.
+        synonyms: ["currency", "ccy"]
+        allowed_values: ["USD", "EUR", "GBP"]
+        is_pii: false
+      - name: status
+        type: varchar
+        description: >
+          Invoice lifecycle status as recorded by billing. This is the source
+          system's own judgement and can disagree with days_overdue.
+        synonyms: ["invoice status", "payment status", "state"]
+        allowed_values: ["paid", "open", "overdue"]
+        is_pii: false
+      - name: amount_paid
+        type: decimal(38,2)
+        description: >
+          Total collected against this invoice, counting positive payments only.
+          Null when no payment exists at all, which is deliberately different
+          from zero collected against a payment that was reversed.
+        synonyms: ["amount paid", "collected", "paid amount", "settled"]
+        is_pii: false
+      - name: last_payment_date
+        type: date
+        description: Date of the most recent payment against this invoice. Null if never paid.
+        synonyms: ["last payment", "paid on", "settlement date"]
+        is_pii: false
+      - name: payment_count
+        type: bigint
+        description: Number of payments recorded against this invoice, zero if none.
+        synonyms: ["number of payments", "payment count", "instalments"]
+        is_pii: false
+      - name: is_valid_amount
+        type: boolean
+        description: False where the invoiced amount is not positive. Data-quality flag, not a business state.
+        synonyms: ["valid amount", "clean amount", "amount is valid"]
+        is_pii: false
+      - name: has_valid_customer
+        type: boolean
+        description: False where the invoice names a customer that does not exist in the customer source.
+        synonyms: ["valid customer", "orphan", "resolvable customer"]
+        is_pii: false
+      - name: is_paid
+        type: boolean
+        description: True where billing has marked the invoice paid.
+        synonyms: ["paid", "settled", "is paid"]
+        is_pii: false
+      - name: days_overdue
+        type: bigint
+        description: >
+          How late the invoice was settled, or is running, floored at zero. A
+          settled invoice is aged against the date it was actually paid; an
+          unsettled one against the current date. Zero means on time.
+        synonyms: ["days late", "days overdue", "lateness", "aging", "days past due"]
+        is_pii: false
+    metrics:
+      total_invoiced: "sum(amount) filter (where is_valid_amount)"
+      overdue_invoice_count: "count(*) filter (where status = 'overdue')"
+      avg_days_overdue: "avg(days_overdue) filter (where days_overdue > 0)"
+      collection_rate: "sum(amount_paid) / nullif(sum(amount) filter (where is_valid_amount), 0)"
+    example_questions:
+      - "What was total invoiced revenue by month in 2026?"
+      - "Which invoices are more than 30 days overdue?"
+      - "What is the average time to payment by plan tier?"
+      - "How much have we invoiced in EUR this year?"
+    caveats:
+      - "amount is in the invoice's own currency and is not converted. Summing across currencies without filtering or converting produces a meaningless number."
+      - "287 invoices have a non-positive amount and 124 name a non-existent customer. Both are retained and flagged, so revenue totals must filter is_valid_amount and attribution must filter has_valid_customer."
+      - "status is billing's own label and can disagree with days_overdue. Say which one you used."
+      - "Invoiced revenue is not ARR. An invoice may cover multiple months or one-time charges."
+
+  - name: fct_payment
+    description: >
+      One row per payment received, keyed to the invoice it settles. Every
+      payment in the source resolves to an invoice, so no payment is lost.
+    grain: one row per payment_id
+    business_owner: finance
+    refresh: daily
+    row_count_estimate: 12500
+    joins:
+      - "fct_payment.invoice_sk = fct_invoice.invoice_sk"
+      - "fct_payment.paid_date = dim_date.date_day"
+    columns:
+      - name: payment_sk
+        type: varchar
+        description: Surrogate key, md5 of payment_id. Grain of the table.
+        synonyms: ["payment key"]
+        is_pii: false
+      - name: payment_id
+        type: varchar
+        description: Natural key.
+        synonyms: ["payment number", "payment", "transaction id"]
+        is_pii: false
+      - name: invoice_sk
+        type: varchar
+        description: Foreign key into fct_invoice, carried from that model directly.
+        synonyms: ["invoice key"]
+        is_pii: false
+      - name: invoice_id
+        type: varchar
+        description: Natural key of the settled invoice.
+        synonyms: ["invoice number", "invoice"]
+        is_pii: false
+      - name: customer_id
+        type: varchar
+        description: >
+          Customer the settled invoice belongs to, carried down so payments can
+          be aggregated without a join. Inherits the orphan-invoice defect: 120
+          payments settle an invoice whose customer does not exist.
+        synonyms: ["customer", "account", "paying customer"]
+        is_pii: false
+      - name: paid_date
+        type: date
+        description: Date the payment was received.
+        synonyms: ["payment date", "paid on", "received date"]
+        is_pii: false
+      - name: amount
+        type: decimal(18,2)
+        description: >
+          Amount paid. 227 rows are non-positive in the source, representing
+          reversals and bad records indiscriminately; they are flagged by
+          is_valid_amount rather than dropped.
+        synonyms: ["payment amount", "amount paid", "value", "cash received"]
+        is_pii: false
+      - name: method
+        type: varchar
+        description: Instrument the payment was made with.
+        synonyms: ["payment method", "how they paid", "instrument", "payment type"]
+        allowed_values: ["card", "ach", "wire", "check"]
+        is_pii: false
+      - name: is_valid_amount
+        type: boolean
+        description: False where the payment amount is not positive. Data-quality flag.
+        synonyms: ["valid amount", "clean payment"]
+        is_pii: false
+      - name: days_to_payment
+        type: bigint
+        description: >
+          Days from the invoice date to the payment date, a collection-speed
+          measure. Can be negative where the source records a payment dated
+          before its own invoice.
+        synonyms: ["days to pay", "payment speed", "time to payment", "collection time", "DSO"]
+        is_pii: false
+    metrics:
+      total_collected: "sum(amount) filter (where is_valid_amount)"
+      avg_days_to_payment: "avg(days_to_payment) filter (where days_to_payment >= 0)"
+      payment_count: "count(*)"
+    example_questions:
+      - "What payment method do enterprise customers use most?"
+      - "How long do customers take to pay on average?"
+      - "How much cash did we collect in July 2026?"
+    caveats:
+      - "227 payments have a non-positive amount and mix genuine reversals with bad records indiscriminately. Filter is_valid_amount and say you did."
+      - "days_to_payment can be negative because the source records some payments dated before their own invoice. Exclude negatives from collection-speed averages."
+      - "Cash collected is not revenue. It lags invoicing and says nothing about ARR."
+
+  - name: fct_usage_daily
+    description: >
+      One row per customer per day on which they generated any product usage.
+      Days with no activity are absent rather than zero-filled, so any average
+      over this table must choose its own denominator deliberately.
+    grain: one row per customer_id per usage_date
+    business_owner: product-analytics
+    refresh: daily incremental
+    row_count_estimate: 143000
+    joins:
+      - "fct_usage_daily.customer_sk = dim_customer.customer_sk"
+      - "fct_usage_daily.customer_id = mart_customer_health.customer_id"
+      - "fct_usage_daily.usage_date = dim_date.date_day"
+    columns:
+      - name: customer_id
+        type: varchar
+        description: Natural customer key. Half of the composite grain.
+        synonyms: ["customer", "account"]
+        is_pii: false
+      - name: usage_date
+        type: date
+        description: Calendar day the activity fell on. Half of the composite grain.
+        synonyms: ["date", "day", "activity date", "usage date"]
+        is_pii: false
+      - name: customer_sk
+        type: varchar
+        description: >
+          Point-in-time foreign key into dim_customer, matched on usage_date, so
+          a day's usage is attributed to the plan tier in force that day.
+        synonyms: ["customer key"]
+        is_pii: false
+      - name: event_count_total
+        type: hugeint
+        description: All product interactions the customer generated that day, across every event type.
+        synonyms: ["events", "usage", "activity", "total events", "event count", "interactions"]
+        is_pii: false
+      - name: active_event_types
+        type: bigint
+        description: >
+          How many of the five event types the customer touched that day, 1 to 5.
+          A breadth-of-use measure: a customer down to one event type is
+          disengaging even if their total count holds up.
+        synonyms: ["breadth", "feature breadth", "event types used", "variety of usage"]
+        is_pii: false
+      - name: api_call_events
+        type: hugeint
+        description: Programmatic API calls that day, zero if none.
+        synonyms: ["api calls", "api usage", "programmatic usage"]
+        is_pii: false
+      - name: dashboard_view_events
+        type: hugeint
+        description: Dashboard views that day, zero if none.
+        synonyms: ["dashboard views", "dashboards", "report views"]
+        is_pii: false
+      - name: export_events
+        type: hugeint
+        description: Data exports that day, zero if none.
+        synonyms: ["exports", "downloads", "data exports"]
+        is_pii: false
+      - name: login_events
+        type: hugeint
+        description: Logins that day, zero if none.
+        synonyms: ["logins", "sign ins", "sessions"]
+        is_pii: false
+      - name: query_run_events
+        type: hugeint
+        description: Queries run that day, zero if none.
+        synonyms: ["queries", "query runs", "searches"]
+        is_pii: false
+    metrics:
+      total_events: "sum(event_count_total)"
+      active_days: "count(*)"
+      daily_active_customers: "count(distinct customer_id)"
+      avg_events_per_active_day: "avg(event_count_total)"
+    example_questions:
+      - "What is daily active customer count over the last 90 days?"
+      - "Which customers have the highest API usage?"
+      - "How has total product usage trended month over month?"
+      - "Which enterprise accounts logged in fewer than 5 times last month?"
+    caveats:
+      - "Inactive days are absent, not zero. An average of event_count_total is an average over active days only and overstates engagement. To average over calendar days, divide by the window length instead."
+      - "Data ends at 2026-08-01. Any window described as the last N days must be counted back from that date, not from the system date."
+      - "This is the only incremental model. It merges on a three-day lookback, so the most recent three days can change between runs."
+      - "Absence of a row is genuinely no activity, not missing data."
+
+  - name: fct_support_ticket
+    description: >
+      One row per support ticket raised. Unresolved tickets are retained with a
+      null resolved_at, since open tickets are the population that matters most
+      for churn risk.
+    grain: one row per ticket_id
+    business_owner: customer-support
+    refresh: daily
+    row_count_estimate: 4200
+    joins:
+      - "fct_support_ticket.customer_sk = dim_customer.customer_sk"
+      - "fct_support_ticket.customer_id = mart_customer_health.customer_id"
+      - "fct_support_ticket.opened_date = dim_date.date_day"
+    columns:
+      - name: ticket_sk
+        type: varchar
+        description: Surrogate key, md5 of ticket_id. Grain of the table.
+        synonyms: ["ticket key"]
+        is_pii: false
+      - name: ticket_id
+        type: varchar
+        description: >
+          Natural key, the ticket number support issued.
+        synonyms: ["ticket number", "ticket", "case number", "case id"]
+        is_pii: false
+      - name: customer_sk
+        type: varchar
+        description: >
+          Point-in-time foreign key into dim_customer, matched on the date the
+          ticket was opened, so a ticket sits against the tier the customer held
+          when they raised it.
+        synonyms: ["customer key"]
+        is_pii: false
+      - name: customer_id
+        type: varchar
+        description: Natural key of the customer who raised the ticket.
+        synonyms: ["customer", "account", "reporter"]
+        is_pii: false
+      - name: opened_at
+        type: timestamp
+        description: Timestamp the ticket was raised.
+        synonyms: ["opened", "created at", "raised at", "reported"]
+        is_pii: false
+      - name: opened_date
+        type: date
+        description: Calendar day of opened_at, for joining to the date spine.
+        synonyms: ["opened date", "date raised", "created date"]
+        is_pii: false
+      - name: resolved_at
+        type: timestamp
+        description: Timestamp support closed the ticket. Null while it is still open.
+        synonyms: ["resolved", "closed at", "resolution time", "closed"]
+        is_pii: false
+      - name: priority
+        type: varchar
+        description: Severity support assigned the ticket at triage.
+        synonyms: ["priority", "severity", "urgency", "sev"]
+        allowed_values: ["low", "medium", "high", "urgent"]
+        is_pii: false
+      - name: category
+        type: varchar
+        description: >
+          Subject area of the ticket, for example billing, bug or outage.
+        synonyms: ["category", "type", "issue type", "topic", "reason"]
+        allowed_values: ["billing", "bug", "feature_request", "how_to", "onboarding", "outage"]
+        is_pii: false
+      - name: satisfaction_score
+        type: integer
+        description: >
+          Customer satisfaction rating given after resolution, 1 to 5, where 5 is
+          best. Null where the customer never rated the ticket, which is
+          deliberately distinct from rating it badly.
+        synonyms: ["CSAT", "satisfaction", "rating", "score", "customer satisfaction"]
+        is_pii: false
+      - name: is_resolved
+        type: boolean
+        description: True once support has closed the ticket.
+        synonyms: ["resolved", "closed", "is closed", "done"]
+        is_pii: false
+      - name: resolution_hours
+        type: decimal(10,2)
+        description: >
+          Hours support took to close the ticket. Null while the ticket is open,
+          so an average over this column silently excludes open tickets.
+        synonyms: ["resolution time", "time to resolve", "hours to close", "handling time", "turnaround"]
+        is_pii: false
+    metrics:
+      ticket_count: "count(*)"
+      open_ticket_count: "count(*) filter (where not is_resolved)"
+      avg_resolution_hours: "avg(resolution_hours) filter (where is_resolved)"
+      avg_csat: "avg(satisfaction_score) filter (where satisfaction_score is not null)"
+      urgent_ticket_count: "count(*) filter (where priority = 'urgent')"
+    example_questions:
+      - "What is the average resolution time by priority?"
+      - "Which customers raised the most tickets last quarter?"
+      - "What are the most common ticket categories for enterprise customers?"
+      - "How many urgent tickets are still open?"
+    caveats:
+      - "resolution_hours is null for open tickets, so an average over it excludes exactly the tickets that are running longest and reads optimistic. State that the average covers resolved tickets only."
+      - "satisfaction_score is null when unrated, which is not the same as a low score. Never treat null as zero."
+      - "Ticket volume is not normalised by customer size. Enterprise customers raise more tickets because they are larger, not necessarily because they are less happy."
