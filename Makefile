@@ -4,6 +4,9 @@
 VENV := .venv
 BIN := $(VENV)/bin
 
+# Keep dbt out of ~/.dbt/ : the profile lives next to the project.
+export DBT_PROFILES_DIR := $(CURDIR)/warehouse
+
 help:  ## Show this target list
 	@echo "InsightLayer targets:"
 	@grep -E '^[a-z][a-zA-Z_-]*:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -25,10 +28,10 @@ ingest:  ## Load raw CSVs into DuckDB raw_* tables
 	$(BIN)/python scripts/ingest.py
 
 build:  ## dbt run && dbt test
-	@echo "TODO: implemented in T06"
+	cd warehouse && $(CURDIR)/$(BIN)/dbt run && $(CURDIR)/$(BIN)/dbt test
 
 docs:  ## dbt docs generate
-	@echo "TODO: implemented in T11"
+	cd warehouse && $(CURDIR)/$(BIN)/dbt docs generate
 
 index:  ## Build catalog and doc vector indexes
 	@echo "TODO: implemented in T14 and T20"

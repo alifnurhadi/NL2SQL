@@ -1,0 +1,37 @@
+version: 2
+
+sources:
+  - name: raw
+    description: >
+      Landing tables written by scripts/ingest.py. One table per source CSV,
+      all columns typed as VARCHAR plus the _ingested_at and _source_file
+      audit columns. Casting and cleaning happen in staging, not here.
+    schema: main
+    loaded_at_field: _ingested_at
+    freshness:
+      warn_after: {count: 24, period: hour}
+    tables:
+      - name: customers
+        identifier: raw_customers
+        description: Customer accounts. Contains duplicate customer_id rows by design; deduplicated in staging.
+      - name: subscriptions
+        identifier: raw_subscriptions
+        description: Subscription contracts per customer, with MRR, seats and plan tier.
+      - name: invoices
+        identifier: raw_invoices
+        description: Issued invoices. invoice_date arrives in mixed formats and is normalized at ingest.
+      - name: payments
+        identifier: raw_payments
+        description: Payments applied against invoices.
+      - name: usage_events
+        identifier: raw_usage_events
+        description: Daily per-customer product usage event counts. The largest source table.
+      - name: support_tickets
+        identifier: raw_support_tickets
+        description: Support tickets with severity, open and resolution timestamps.
+      - name: products
+        identifier: raw_products
+        description: Product catalog with product line and monthly list price.
+      - name: sales_reps
+        identifier: raw_sales_reps
+        description: Sales representatives and the region they own.

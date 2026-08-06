@@ -1,0 +1,12 @@
+# dbt is always invoked with the working directory set to warehouse/, so the
+# default path below resolves to warehouse/warehouse.duckdb, which is the same
+# file engine/config.py resolves DUCKDB_PATH to from the repository root.
+# Override with DBT_DUCKDB_PATH (absolute) if the database is moved.
+insightlayer:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "{{ env_var('DBT_DUCKDB_PATH', 'warehouse.duckdb') }}"
+      schema: main
+      threads: 4

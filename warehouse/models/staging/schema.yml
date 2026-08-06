@@ -1,0 +1,21 @@
+version: 2
+
+models:
+  - name: stg_products
+    description: Product catalog, typed. One row per product.
+    columns:
+      - name: product_id
+        description: Product identifier, for example P001.
+        tests:
+          - unique
+          - not_null
+      - name: product_name
+        description: Display name of the product.
+        tests:
+          - not_null
+      - name: product_line
+        description: Product family the product belongs to.
+      - name: list_price_monthly
+        description: Monthly list price in USD, before any discount.
+        tests:
+          - not_null
