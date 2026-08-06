@@ -181,3 +181,267 @@ models:
         description: True on the last calendar day of the month.
         tests:
           - not_null
+
+  - name: fct_invoice
+    description: >
+      Invoice fact, one row per invoice. The customer key is resolved
+      point-in-time against dim_customer, so an invoice is attributed to the
+      customer record in force on its invoice_date rather than to the current
+      one. Row count matches stg_invoices exactly; see
+      assert_fct_invoice_no_fanout.
+    columns:
+      - name: invoice_sk
+        description: Surrogate key, md5 of invoice_id. Grain of the table.
+        tests:
+          - unique
+          - not_null
+      - name: invoice_id
+        description: Natural key.
+        tests:
+          - unique
+          - not_null
+      - name: customer_sk
+        description: >
+          Point-in-time foreign key into dim_customer, matched on
+          invoice_date between valid_from and valid_to. Null only for invoices
+          whose customer_id does not exist in the source, which
+          has_valid_customer already marks; assert_fct_invoice_customer_sk_resolves
+          pins that as the only cause.
+        tests:
+          - relationships:
+              to: ref('dim_customer')
+              field: customer_sk
+      - name: customer_id
+        description: Natural customer key as written on the invoice, orphans included.
+        tests:
+          - not_null
+      - name: subscription_id
+        description: Subscription the invoice bills for.
+        tests:
+          - not_null
+      - name: invoice_date
+        description: Date the invoice was issued. Drives the point-in-time customer join.
+        tests:
+          - not_null
+      - name: due_date
+        description: Date payment was due.
+        tests:
+          - not_null
+      - name: amount
+        description: >
+          Invoiced amount in the invoice currency. Not converted; 287 rows are
+          non-positive and flagged by is_valid_amount rather than dropped.
+        tests:
+          - not_null
+      - name: currency
+        description: ISO currency code of the invoice.
+        tests:
+          - not_null
+          - accepted_values:
+              values: ["USD", "EUR", "GBP"]
+      - name: status
+        description: Invoice lifecycle status as recorded in the source.
+        tests:
+          - not_null
+          - accepted_values:
+              values: ["paid", "open", "overdue"]
+      - name: amount_paid
+        description: >
+          Sum of positive payments against this invoice. Null when no payment
+          exists, which is not the same as zero collected against a payment that
+          was refunded.
+      - name: last_payment_date
+        description: Most recent payment date against this invoice, null if unpaid.
+      - name: payment_count
+        description: Number of payment rows against this invoice, zero if none.
+        tests:
+          - not_null
+      - name: is_valid_amount
+        description: False where the invoiced amount is not positive.
+        tests:
+          - not_null
+      - name: has_valid_customer
+        description: False where customer_id has no match in the customer source.
+        tests:
+          - not_null
+      - name: is_paid
+        description: True where status is paid.
+        tests:
+          - not_null
+      - name: days_overdue
+        description: >
+          Days late, floored at zero. Settled invoices are aged against their last
+          payment date, unsettled ones against the current date.
+        tests:
+          - not_null
+
+  - name: fct_payment
+    description: >
+      Payment fact, one row per payment, keyed to the invoice it settles. Every
+      payment in the source resolves to an invoice, so the join is inner.
+    columns:
+      - name: payment_sk
+        description: Surrogate key, md5 of payment_id. Grain of the table.
+        tests:
+          - unique
+          - not_null
+      - name: payment_id
+        description: Natural key.
+        tests:
+          - unique
+          - not_null
+      - name: invoice_sk
+        description: Foreign key into fct_invoice, taken from that model directly.
+        tests:
+          - not_null
+          - relationships:
+              to: ref('fct_invoice')
+              field: invoice_sk
+      - name: invoice_id
+        description: Natural key of the settled invoice.
+        tests:
+          - not_null
+      - name: customer_id
+        description: Customer the settled invoice belongs to, carried down for convenience.
+        tests:
+          - not_null
+      - name: paid_date
+        description: Date the payment landed.
+        tests:
+          - not_null
+      - name: amount
+        description: Payment amount. 227 rows are non-positive and flagged, not dropped.
+        tests:
+          - not_null
+      - name: method
+        description: Payment instrument.
+        tests:
+          - not_null
+          - accepted_values:
+              values: ["card", "ach", "wire", "check"]
+      - name: is_valid_amount
+        description: False where the payment amount is not positive.
+        tests:
+          - not_null
+      - name: days_to_payment
+        description: >
+          Days from invoice_date to paid_date. Can be negative where the source
+          records a payment before its invoice date.
+        tests:
+          - not_null
+
+  - name: fct_usage_daily
+    description: >
+      Daily usage rollup, one row per customer per active day. Incremental with a
+      three-day lookback window and a delete+insert strategy, so reprocessing a
+      day replaces it rather than duplicating it. The model header explains the
+      late-arriving-data tradeoff behind that choice.
+    columns:
+      - name: customer_id
+        description: Natural customer key. Half of the composite grain.
+        tests:
+          - not_null
+      - name: usage_date
+        description: Calendar day the events fell on. Half of the composite grain.
+        tests:
+          - not_null
+      - name: customer_sk
+        description: >
+          Point-in-time foreign key into dim_customer, matched on usage_date, so
+          usage is attributed to the tier in force that day.
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_customer')
+              field: customer_sk
+      - name: event_count_total
+        description: Sum of event_count across every event type for the day.
+        tests:
+          - not_null
+      - name: active_event_types
+        description: Distinct event types the customer touched that day, 1 to 5.
+        tests:
+          - not_null
+      - name: api_call_events
+        description: Events of type api_call for the day, zero if none.
+        tests:
+          - not_null
+      - name: dashboard_view_events
+        description: Events of type dashboard_view for the day, zero if none.
+        tests:
+          - not_null
+      - name: export_events
+        description: Events of type export for the day, zero if none.
+        tests:
+          - not_null
+      - name: login_events
+        description: Events of type login for the day, zero if none.
+        tests:
+          - not_null
+      - name: query_run_events
+        description: Events of type query_run for the day, zero if none.
+        tests:
+          - not_null
+
+  - name: fct_support_ticket
+    description: >
+      Support ticket fact, one row per ticket. Unresolved tickets are retained
+      with a null resolution_hours, since they are the population that matters
+      most for churn risk.
+    columns:
+      - name: ticket_sk
+        description: Surrogate key, md5 of ticket_id. Grain of the table.
+        tests:
+          - unique
+          - not_null
+      - name: ticket_id
+        description: Natural key.
+        tests:
+          - unique
+          - not_null
+      - name: customer_sk
+        description: >
+          Point-in-time foreign key into dim_customer, matched on the date the
+          ticket was opened.
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_customer')
+              field: customer_sk
+      - name: customer_id
+        description: Natural customer key.
+        tests:
+          - not_null
+      - name: opened_at
+        description: Timestamp the ticket was opened.
+        tests:
+          - not_null
+      - name: opened_date
+        description: Calendar day of opened_at, for joining to dim_date.
+        tests:
+          - not_null
+      - name: resolved_at
+        description: Timestamp the ticket was resolved, null while still open.
+      - name: priority
+        description: Ticket priority as recorded by support.
+        tests:
+          - not_null
+          - accepted_values:
+              values: ["low", "medium", "high", "urgent"]
+      - name: category
+        description: Ticket category.
+        tests:
+          - not_null
+      - name: satisfaction_score
+        description: >
+          Post-resolution CSAT, 1 to 5. Null where unrated, deliberately not
+          zero-filled.
+      - name: is_resolved
+        description: True where resolved_at is set.
+        tests:
+          - not_null
+      - name: resolution_hours
+        description: >
+          Hours from opened_at to resolved_at, null while the ticket is open.
+          Never negative.
+
