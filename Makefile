@@ -1,0 +1,49 @@
+.DEFAULT_GOAL := help
+.PHONY: help install seed ingest build docs index ask eval app check all
+
+VENV := .venv
+BIN := $(VENV)/bin
+
+help:  ## Show this target list
+	@echo "InsightLayer targets:"
+	@grep -E '^[a-z][a-zA-Z_-]*:.*?## .*$$' $(MAKEFILE_LIST) \
+		| awk 'BEGIN {FS = ":.*?## "}; {printf "  %-10s %s\n", $$1, $$2}'
+
+install:  ## Install dependencies into .venv (uv if available, else stdlib venv)
+	@if command -v uv >/dev/null 2>&1; then \
+		echo "using uv"; \
+		uv venv --python 3.11 --allow-existing $(VENV) && uv pip install --python $(BIN)/python -e .; \
+	else \
+		echo "using python venv"; \
+		python3 -m venv $(VENV) && $(BIN)/pip install --upgrade pip && $(BIN)/pip install -e .; \
+	fi
+
+seed:  ## Generate raw CSVs into data/raw/
+	$(BIN)/python scripts/generate_sources.py
+
+ingest:  ## Load raw CSVs into DuckDB raw_* tables
+	$(BIN)/python scripts/ingest.py
+
+build:  ## dbt run && dbt test
+	@echo "TODO: implemented in T06"
+
+docs:  ## dbt docs generate
+	@echo "TODO: implemented in T11"
+
+index:  ## Build catalog and doc vector indexes
+	@echo "TODO: implemented in T14 and T20"
+
+ask:  ## Ask a single question via CLI: make ask Q="..."
+	@echo "TODO: implemented in T18"
+
+eval:  ## Run the golden set into evals/scoreboard.md
+	@echo "TODO: implemented in T26"
+
+app:  ## Launch the Streamlit UI
+	@echo "TODO: implemented in T27"
+
+check:  ## Lint and test
+	$(BIN)/ruff check .
+	$(BIN)/pytest -q || [ $$? -eq 5 ]
+
+all: seed ingest build index  ## Full pipeline: seed -> ingest -> build -> index
