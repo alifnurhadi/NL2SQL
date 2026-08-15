@@ -157,8 +157,12 @@ def updated_timestamp(anchor: date, max_days: int) -> datetime:
     Capped a day short of the ceiling so a later duplicate version still has room.
     """
     stamp = datetime(
-        anchor.year, anchor.month, anchor.day,
-        rng.randrange(6, 22), rng.randrange(60), rng.randrange(60),
+        anchor.year,
+        anchor.month,
+        anchor.day,
+        rng.randrange(6, 22),
+        rng.randrange(60),
+        rng.randrange(60),
     ) + timedelta(days=rng.randrange(1, max_days))
     floor = datetime(anchor.year, anchor.month, anchor.day)
     return max(min(stamp, UPDATED_AT_CEILING - timedelta(days=1)), floor)
@@ -621,8 +625,11 @@ def generate_support_tickets(customers: list[dict], churn_ids: set[str]) -> pl.D
                 resolve_hours = None if rng.random() < 0.08 else rng.randrange(1, 72)
 
             ticket_no += 1
-            score = rng.choices([1, 2, 3, 4, 5], [0.30, 0.28, 0.22, 0.14, 0.06])[0] if is_churn \
+            score = (
+                rng.choices([1, 2, 3, 4, 5], [0.30, 0.28, 0.22, 0.14, 0.06])[0]
+                if is_churn
                 else rng.choices([1, 2, 3, 4, 5], [0.04, 0.08, 0.18, 0.36, 0.34])[0]
+            )
 
             # The resolution offset must run from the opened timestamp, not from
             # midnight of the opened date. iso_ts assigns a time of day between
