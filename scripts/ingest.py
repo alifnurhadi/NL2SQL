@@ -35,6 +35,7 @@ DQ_REPORT_PATH = STATE_DIR / "dq_report.json"
 # broken rather than genuinely shrunken.
 MAX_SHRINK = 0.50
 
+
 console = Console()
 
 
@@ -167,7 +168,7 @@ def profile_source(
         duplicate_pks = int(
             con.execute(
                 f'select count(*) from (select "{spec.primary_key}" from {relation} '
-                f'group by 1 having count(*) > 1)'
+                f"group by 1 having count(*) > 1)"
             ).fetchone()[0]
         )
 
@@ -247,9 +248,7 @@ def load_source(
         # first run disagree with every later run, which is the subtle way an
         # "idempotent" loader turns out not to be.
         if spec.mode != "replace" and not table_exists(con, table):
-            con.execute(
-                f"create table {table} as select {projection} from {relation} where false"
-            )
+            con.execute(f"create table {table} as select {projection} from {relation} where false")
             before = 0
 
         if spec.mode == "replace":
@@ -308,9 +307,7 @@ def load_source(
     return after - before
 
 
-def compute_watermark(
-    con: duckdb.DuckDBPyConnection, spec: SourceSpec
-) -> str | None:
+def compute_watermark(con: duckdb.DuckDBPyConnection, spec: SourceSpec) -> str | None:
     if not spec.watermark_expr:
         return None
     relation = source_relation(spec)
