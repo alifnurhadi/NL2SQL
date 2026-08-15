@@ -1,8 +1,8 @@
-"""Semantic catalog loader and prompt renderer.
+"""Semantic catalog loader, prompt renderer, and table retrieval.
 
-Two jobs, both pure text work: turn `catalog/semantic.yml` into the dataclasses in
-`engine.types`, and turn those dataclasses into the context block that goes into the
-SQL generation prompt.
+Three jobs: turn `catalog/semantic.yml` into the dataclasses in `engine.types`, turn
+those dataclasses into the context block that goes into the SQL generation prompt, and
+pick which tables belong in that block for a given question.
 
 The rendered block is DDL-shaped on purpose. A model that is shown a CREATE TABLE
 statement with an inline comment per column writes better SQL than one shown the same
@@ -13,12 +13,15 @@ Section headers (`## Business rules`, `## Schema`, `## Metrics`, `## Example
 questions`, `## Caveats`) are stable strings. T16's prompt and T30's checks match on
 them, so they must not be reworded.
 
-Nothing here calls an LLM. Retrieval and embeddings arrive in T14 and extend this
-module.
+Loading and rendering call no LLM. Only `build_catalog_index` and `retrieve_tables`
+do, and `retrieve_tables` degrades to keyword scoring rather than failing when the
+vector index is missing.
 """
 
 from __future__ import annotations
 
+import argparse
+import hashlib
 import logging
 import re
 from pathlib import Path
@@ -26,6 +29,7 @@ from typing import Any
 
 import yaml
 
+from engine import llm
 from engine.config import get_settings
 from engine.types import Catalog, CatalogError, ColumnSpec, TableSpec
 
@@ -43,6 +47,55 @@ _MAX_CAVEATS = 5
 _MAX_COMMENT_COLUMN = 46
 
 _DEFAULT_SCHEMA = "marts"
+
+# LanceDB table holding one embedded composite document per catalog table.
+INDEX_TABLE_NAME = "catalog_index"
+
+# Retrieval budget. Vector search returns k tables; join expansion and the dim_date
+# rule may add at most this many more before the prompt budget starts to hurt.
+_MAX_EXTRA_TABLES = 2
+
+# How many candidates to score before selecting. Join expansion has to consult the
+# score of a table that did not make the top k, so the candidate window is wider than
+# k. It is still a window rather than the whole catalog: at 200 tables, scoring every
+# row to decide a 3-table prompt is the thing this design exists to avoid.
+_CANDIDATE_MULTIPLIER = 4
+
+# ...but never fewer than this many. The join floor below is measured against the
+# window, so the window has to be wide enough to contain the unrelated crowd it is
+# measured from. At k=1 a window of four is all near-winners, the floor lands just
+# under the top score, and no join partner can ever clear it.
+_MIN_CANDIDATES = 10
+
+# A join partner rides along only if it scores at least halfway between the worst and
+# the best candidate in the window. The floor is derived from the window rather than
+# fixed because the absolute scale belongs to the embedding model, not to the data:
+# nomic-embed-text scores unrelated English around 0.5 cosine and the right table
+# around 0.7, so a literal 0.5 would admit everything and a literal 0.7 nothing.
+# Deriving it self-calibrates across models and keeps the keyword fallback, whose
+# scores live on a completely different scale, on the same rule.
+_JOIN_SCORE_FRACTION = 0.5
+
+# Temporal phrasing that should pull in dim_date. Word-boundary matched so "month"
+# does not fire on "monthly_recurring_revenue" being absent from the question anyway,
+# and so "last" catches "last quarter" without catching "lastname".
+_TEMPORAL_RE = re.compile(
+    r"\b(quarter|quarterly|month|monthly|last|trend|trending|year|yearly|annual|ytd|mtd|qtd"
+    r"|since|daily|day|days|week|weekly|over\s+time|per\s+(?:day|week|month|quarter|year))\b"
+)
+
+# Enough to stop question filler from scoring in the keyword fallback. Not a real stop
+# list: the fallback is a safety net, and a longer list would only make it look more
+# principled than it is.
+_STOPWORDS = frozenset(
+    {
+        "a", "all", "an", "and", "any", "are", "as", "at", "be", "by", "can", "did", "do",
+        "does", "for", "from", "get", "give", "has", "have", "how", "in", "is", "it", "many",
+        "me", "much", "of", "on", "or", "our", "show", "that", "the", "their", "there",
+        "these", "this", "to", "us", "was", "we", "were", "what", "when", "where", "which",
+        "who", "why", "with",
+    }
+)  # fmt: skip
 
 # Module-scope cache, keyed by the resolved catalog path so a test pointing at a
 # fixture does not evict the real catalog.
@@ -201,6 +254,260 @@ def render_for_prompt(tables: list[TableSpec], include_global: bool = True) -> s
         blocks.append(_section("## Caveats", caveats, separator="\n\n"))
 
     return "\n\n".join(blocks)
+
+
+# --- retrieval --------------------------------------------------------------
+
+
+def composite_document(table: TableSpec) -> str:
+    """Build the text that represents one table in the vector index.
+
+    Embedding the description alone does not work. A question says "yearly revenue",
+    the description says "one row per invoice", and the two share no vocabulary. What
+    closes the gap is the rest of the table's surface area: column names, the synonyms
+    written for exactly this purpose, and the example questions, which are the closest
+    thing in the catalog to the shape of a real user question.
+    """
+    columns: list[str] = []
+    for column in table.columns:
+        synonyms = ", ".join(column.synonyms[:_MAX_SYNONYMS])
+        columns.append(f"{column.name} ({synonyms})" if synonyms else column.name)
+
+    lines = [
+        table.name,
+        table.description,
+        f"Grain: {table.grain}",
+        f"Columns: {', '.join(columns)}",
+    ]
+    if table.example_questions:
+        lines.append(f"Answers questions like: {' '.join(table.example_questions)}")
+    return "\n".join(lines)
+
+
+def build_catalog_index(force: bool = False) -> int:
+    """Embed one composite document per catalog table and return the rows indexed.
+
+    Idempotent: a table is re-embedded only when its composite document has changed,
+    tracked by hash. force=True drops the LanceDB table and rebuilds it. Embeddings go
+    through the T02 disk cache, so even a forced rebuild is free after the first run.
+    """
+    catalog = load_catalog()
+    documents = {table.name: composite_document(table) for table in catalog.tables}
+
+    import lancedb
+
+    settings = get_settings()
+    settings.lancedb_path.mkdir(parents=True, exist_ok=True)
+    db = lancedb.connect(str(settings.lancedb_path))
+
+    if force and INDEX_TABLE_NAME in _table_names(db):
+        db.drop_table(INDEX_TABLE_NAME)
+
+    if INDEX_TABLE_NAME in _table_names(db):
+        table = db.open_table(INDEX_TABLE_NAME)
+    else:
+        table = db.create_table(INDEX_TABLE_NAME, schema=_index_schema(llm.embedding_dim()))
+
+    indexed = _indexed_hashes(table)
+
+    for stale in sorted(set(indexed) - set(documents)):
+        table.delete(f"name = '{_escape(stale)}'")
+
+    pending = [
+        {"name": name, "document": document, "doc_hash": _hash(document)}
+        for name, document in sorted(documents.items())
+        if indexed.get(name) != _hash(document)
+    ]
+
+    if pending:
+        vectors = llm.embed([row["document"] for row in pending])
+        for row, vector in zip(pending, vectors, strict=True):
+            row["vector"] = vector
+        for row in pending:
+            if row["name"] in indexed:
+                table.delete(f"name = '{_escape(row['name'])}'")
+        table.add(pending)
+
+    rows = table.count_rows()
+    _LOG.info("catalog_index: %d tables, %d re-embedded", rows, len(pending))
+    print(f"catalog_index: {rows} tables indexed, {len(pending)} re-embedded")
+    return rows
+
+
+def retrieve_tables(question: str, k: int = 3) -> list[TableSpec]:
+    """Return the tables worth putting in the prompt for this question.
+
+    Vector search picks the top k, then two corrections that pure similarity gets
+    wrong: a join partner that also scores well rides along, because a question like
+    "at-risk customers by sales rep" needs two tables even when only one of them looks
+    like the question, and `dim_date` is pulled in on any temporal phrasing. The result
+    is capped and sorted by score so the same question always renders the same prompt.
+    """
+    catalog = load_catalog()
+    if not catalog.tables:
+        return []
+
+    limit = min(max(k * _CANDIDATE_MULTIPLIER, _MIN_CANDIDATES), len(catalog.tables))
+    scores = _vector_scores(question, limit)
+    if not scores:
+        _LOG.warning("Catalog vector index unavailable or empty; falling back to keyword scoring.")
+        scores = _keyword_scores(question, catalog, limit)
+
+    ranked = sorted(scores.items(), key=lambda item: (-item[1], item[0]))
+    selected = dict(ranked[:k])
+    budget = _MAX_EXTRA_TABLES
+
+    # Always-include rule, as a keyword check rather than a vector match. dim_date is a
+    # list of calendar attributes, so its document has almost no vocabulary in common
+    # with "revenue by quarter" and it loses the vector competition to the fact table
+    # carrying the measure - yet the join to it is exactly what grouping by a period
+    # needs. The trigger word is in the question verbatim, so matching it directly is
+    # both cheaper and more reliable than hoping similarity recovers it.
+    if budget and _is_temporal(question) and "dim_date" not in selected:
+        date_table = catalog.get("dim_date")
+        if date_table is not None:
+            selected["dim_date"] = scores.get(date_table.name, 0.0)
+            budget -= 1
+
+    if budget and selected:
+        best, worst = max(scores.values()), min(scores.values())
+        floor = worst + (best - worst) * _JOIN_SCORE_FRACTION
+        partners: dict[str, float] = {}
+        for name in list(selected):
+            spec = catalog.get(name)
+            if spec is None:
+                continue
+            for partner in _join_partners(spec, catalog):
+                if partner in selected or scores.get(partner, 0.0) < floor:
+                    continue
+                partners[partner] = scores[partner]
+        for partner, score in sorted(partners.items(), key=lambda item: (-item[1], item[0]))[
+            :budget
+        ]:
+            selected[partner] = score
+
+    order = sorted(selected.items(), key=lambda item: (-item[1], item[0]))
+    resolved = [catalog.get(name) for name, _ in order]
+    return [table for table in resolved if table is not None]
+
+
+def _vector_scores(question: str, limit: int) -> dict[str, float]:
+    """Score catalog tables by cosine similarity, or return {} if that is not possible.
+
+    Every failure mode here - lancedb missing, no index built yet, no embedding
+    provider reachable - returns empty rather than raising. Retrieval falling back to
+    keywords answers the question worse; retrieval raising answers nothing at all.
+    """
+    try:
+        import lancedb
+
+        db = lancedb.connect(str(get_settings().lancedb_path))
+        if INDEX_TABLE_NAME not in _table_names(db):
+            return {}
+        table = db.open_table(INDEX_TABLE_NAME)
+        if table.count_rows() == 0:
+            return {}
+        vector = llm.embed([question])[0]
+        hits = table.search(vector).metric("cosine").limit(limit).to_list()
+    except Exception as exc:  # noqa: BLE001 - retrieval must never hard-fail
+        _LOG.warning("Catalog vector search failed (%s); falling back to keywords.", exc)
+        return {}
+
+    # LanceDB reports cosine distance; 1 - distance puts it back on a similarity scale
+    # where larger is better, matching the keyword fallback.
+    return {hit["name"]: 1.0 - float(hit["_distance"]) for hit in hits}
+
+
+def _keyword_scores(question: str, catalog: Catalog, limit: int) -> dict[str, float]:
+    """Score tables by term overlap against the same composite documents.
+
+    Deliberately crude: the fallback exists so the system still answers when the index
+    is missing, not to compete with embeddings. Scoring the identical text the vector
+    path indexes means the join threshold, which is relative, keeps working unchanged.
+    """
+    terms = _terms(question)
+    if not terms:
+        return {}
+
+    scores: dict[str, float] = {}
+    for table in catalog.tables:
+        document = _terms(composite_document(table))
+        if not document:
+            continue
+        scores[table.name] = sum(1 for term in terms if term in document) / len(terms)
+
+    ranked = sorted(scores.items(), key=lambda item: (-item[1], item[0]))[:limit]
+    return dict(ranked)
+
+
+def _join_partners(table: TableSpec, catalog: Catalog) -> list[str]:
+    """Names of catalog tables this table declares a join to.
+
+    Join strings are `a.col = b.col`, so the partner is whichever qualifier is not this
+    table. Qualifiers outside the catalog - joins into staging, for instance - are
+    dropped: there is nothing to retrieve for them.
+    """
+    partners: list[str] = []
+    for join in table.joins:
+        for qualifier in re.findall(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\.", join):
+            if qualifier.lower() == table.name.lower():
+                continue
+            spec = catalog.get(qualifier)
+            if spec is not None and spec.name not in partners:
+                partners.append(spec.name)
+    return partners
+
+
+def _is_temporal(question: str) -> bool:
+    """True when the question asks for something over time."""
+    return bool(_TEMPORAL_RE.search(question.lower()))
+
+
+def _terms(text: str) -> set[str]:
+    """Lowercase word set with stopwords and one-character tokens removed."""
+    return {word for word in re.findall(r"[a-z0-9_]+", text.lower()) if _is_term(word)}
+
+
+def _is_term(word: str) -> bool:
+    return len(word) > 1 and word not in _STOPWORDS
+
+
+def _index_schema(dim: int) -> Any:
+    import pyarrow as pa
+
+    return pa.schema(
+        [
+            pa.field("name", pa.string()),
+            pa.field("document", pa.string()),
+            pa.field("doc_hash", pa.string()),
+            pa.field("vector", pa.list_(pa.float32(), dim)),
+        ]
+    )
+
+
+def _indexed_hashes(table: Any) -> dict[str, str]:
+    if table.count_rows() == 0:
+        return {}
+    rows = table.to_arrow().select(["name", "doc_hash"]).to_pylist()
+    return {row["name"]: row["doc_hash"] for row in rows}
+
+
+def _table_names(db: Any) -> list[str]:
+    """List table names across lancedb versions.
+
+    Older releases return a plain list from list_tables(); 0.36 returns a response
+    object holding one. Reading through the attribute when it is there covers both.
+    """
+    listing = db.list_tables()
+    return list(getattr(listing, "tables", listing))
+
+
+def _hash(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _escape(value: str) -> str:
+    return value.replace("'", "''")
 
 
 def _parse_table(entry: Any, index: int) -> TableSpec:
@@ -382,3 +689,19 @@ def _condense(text: str, limit: int) -> str:
 def _section(header: str, blocks: list[str], separator: str = "\n") -> str:
     """Join a stable section header to its body."""
     return "\n".join([header, separator.join(blocks)])
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Build the catalog vector index.")
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Drop the table and re-embed every catalog table.",
+    )
+    args = parser.parse_args()
+    build_catalog_index(force=args.force)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

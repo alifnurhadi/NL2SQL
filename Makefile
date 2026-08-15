@@ -37,8 +37,8 @@ docs:  ## dbt docs generate, then regenerate docs/lineage.md from the manifest
 lineage:  ## Regenerate docs/lineage.md from the existing manifest
 	$(BIN)/python scripts/generate_lineage_doc.py
 
-# T14 adds the catalog index build as a second recipe line below.
 index:  ## Build catalog and doc vector indexes
+	$(BIN)/python -m engine.catalog
 	$(BIN)/python -m engine.rag
 
 ask:  ## Ask a single question via CLI: make ask Q="..."
