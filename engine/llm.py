@@ -33,6 +33,12 @@ EMBED_BATCH_SIZE = 64
 _RETRY_ATTEMPTS = 3
 _RETRY_BASE_DELAY_S = 1.0
 
+# A local 8B model reading a few thousand tokens of catalog context can spend well over
+# two minutes on one generation, and the first call after an idle period also pays for
+# loading the weights. The default is generous for that reason; a hosted provider never
+# gets near it. Override with LLM_TIMEOUT_S.
+_DEFAULT_TIMEOUT_S = 600
+
 _embedding_cache: dict[str, list[float]] | None = None
 _embedding_dims: dict[str, int] = {}
 
@@ -102,6 +108,10 @@ def embedding_dim() -> int:
 
 def _provider() -> str:
     return os.environ.get("LLM_PROVIDER", "openai").strip().lower()
+
+
+def _timeout_s() -> float:
+    return float(os.environ.get("LLM_TIMEOUT_S", _DEFAULT_TIMEOUT_S))
 
 
 def _embed_model() -> str:
@@ -195,7 +205,7 @@ def _ollama_post(path: str, payload: dict[str, Any]) -> dict[str, Any]:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=120) as response:
+        with urllib.request.urlopen(request, timeout=_timeout_s()) as response:
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace").strip()

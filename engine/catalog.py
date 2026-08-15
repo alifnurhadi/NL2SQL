@@ -165,12 +165,17 @@ def load_catalog(path: str | None = None) -> Catalog:
     return catalog
 
 
-def render_ddl(table: TableSpec) -> str:
+def render_ddl(table: TableSpec, include_synonyms: bool = True) -> str:
     """Render one table as a commented CREATE TABLE statement.
 
     The description and grain lead as SQL comments, every column carries its own
     trailing comment with synonyms appended as `[aka: ...]`, and join paths follow the
     statement so the model can wire tables together without guessing keys.
+
+    include_synonyms=False drops the `[aka: ...]` lists. Synonyms are retrieval
+    vocabulary: they exist so that a question's words find the right table in the vector
+    index. Once the table has been chosen they no longer carry information the generator
+    needs, and they are a quarter of the rendered schema by volume.
     """
     lines: list[str] = []
 
@@ -188,7 +193,7 @@ def render_ddl(table: TableSpec) -> str:
     for position, (column, declaration) in enumerate(zip(table.columns, declarations, strict=True)):
         separator = "," if position < len(declarations) - 1 else ""
         body = f"{declaration}{separator}"
-        comment = _column_comment(column)
+        comment = _column_comment(column, include_synonyms)
         lines.append(f"{body.ljust(width)} -- {comment}" if comment else body)
 
     lines.append(");")
@@ -201,13 +206,19 @@ def render_ddl(table: TableSpec) -> str:
     return "\n".join(lines)
 
 
-def render_for_prompt(tables: list[TableSpec], include_global: bool = True) -> str:
+def render_for_prompt(
+    tables: list[TableSpec], include_global: bool = True, include_synonyms: bool = False
+) -> str:
     """Render the full context block for the SQL generation prompt.
 
     Order is business rules, schema DDL, predefined metrics, example questions, then
     caveats: rules first because they constrain everything after them, caveats last
     because they are the thing the model should still be holding when it writes the
     query.
+
+    Synonyms are omitted by default here, unlike in `render_ddl`. See its docstring for
+    why; the practical effect is roughly a quarter off the rendered length, which on a
+    local model is a quarter off the latency, since prompt evaluation dominates it.
     """
     if not _CAVEATS and not _BUSINESS_RULES:
         # Renderers can be called before the loader on a fresh process. The global
@@ -222,7 +233,8 @@ def render_for_prompt(tables: list[TableSpec], include_global: bool = True) -> s
     if not tables:
         return "\n\n".join(blocks)
 
-    blocks.append(_section("## Schema", [render_ddl(table) for table in tables], separator="\n\n"))
+    schema = [render_ddl(table, include_synonyms=include_synonyms) for table in tables]
+    blocks.append(_section("## Schema", schema, separator="\n\n"))
 
     metrics: list[str] = []
     for table in tables:
@@ -645,10 +657,10 @@ def _activate(path: Path) -> None:
     _BUSINESS_RULES, _CAVEATS, _SCHEMA_NAME = _EXTRAS.get(path, ([], {}, _DEFAULT_SCHEMA))
 
 
-def _column_comment(column: ColumnSpec) -> str:
+def _column_comment(column: ColumnSpec, include_synonyms: bool = True) -> str:
     """Build the trailing comment for one column: description, synonyms, PII marker."""
     parts = [_condense(column.description, _MAX_COLUMN_DESCRIPTION_CHARS)]
-    synonyms = column.synonyms[:_MAX_SYNONYMS]
+    synonyms = column.synonyms[:_MAX_SYNONYMS] if include_synonyms else []
     if synonyms:
         parts.append(f"[aka: {', '.join(synonyms)}]")
     if column.is_pii:
