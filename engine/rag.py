@@ -1,16 +1,18 @@
-"""Header-aware chunking and the LanceDB document index.
+"""Header-aware chunking, the LanceDB document index, and cited retrieval over it.
 
 The corpus is short, hand-written markdown, so structure is the strongest retrieval
 signal available: a section heading carries the exact vocabulary a question will use.
 Chunks therefore follow heading boundaries rather than a fixed window, and every
 chunk embeds its own heading path ahead of its body.
 
-Retrieval over the index lives in T21. This module only builds it.
+Answers are grounded and cited. An uncited claim from this module is a bug: the point
+of retrieval is that a reader can go and check the sentence it came from.
 """
 
 from __future__ import annotations
 
 import argparse
+import logging
 import re
 from pathlib import Path
 from typing import Any
@@ -20,6 +22,9 @@ import pyarrow as pa
 
 from engine import llm
 from engine.config import REPO_ROOT, get_settings
+from engine.types import Citation, DocAnswer
+
+_LOG = logging.getLogger(__name__)
 
 TABLE_NAME = "doc_index"
 
@@ -33,6 +38,48 @@ MAX_CHUNK_TOKENS = 600
 
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 _FENCE_RE = re.compile(r"^\s*(```|~~~)")
+
+ANSWER_PROMPT_PATH = REPO_ROOT / "engine" / "prompts" / "rag_answer.md"
+
+# Hybrid scoring weights. Vector leads because it generalises across phrasing; keyword
+# is a third of the score, which is enough to lift a section whose heading is the
+# question without letting a stray shared word outrank real semantic similarity.
+_VECTOR_WEIGHT = 0.7
+_KEYWORD_WEIGHT = 0.3
+
+# Rescore a wider pool than is returned, otherwise the keyword half can only reorder
+# what the vector half already chose and adds nothing.
+_CANDIDATE_MULTIPLIER = 4
+
+_MAX_PER_DOC = 2
+_MIN_DOCS_FOR_CAP = 3
+
+# The citation form the answer prompt mandates: [doc.md § Section heading].
+_CITATION_RE = re.compile(r"\[\s*([A-Za-z0-9._-]+\.md)\s*(?:§|&sect;)\s*([^\]]+?)\s*\]")
+
+_STOPWORDS = frozenset(
+    """
+    the and for our with what which how many much are was were does did can you your
+    that this from into over under about per any all its it's who whom whose when
+    where why has have had will would should could there their them they not but
+    """.split()
+)
+
+_answer_prompt: str | None = None
+
+# Repeated after the question rather than left to the system prompt alone. Answering
+# from the first excerpt that contains a number is the default failure mode, and it is
+# the one that hides a contradiction: the model stops reading once it has an answer, so
+# the instruction to compare has to arrive after the excerpts, not before them.
+_REMINDER = (
+    "## Before you answer\n"
+    "- Check every excerpt above for a figure bearing on this question, not only the "
+    "first one. Two excerpts giving different numbers for the same thing is a conflict "
+    "you must report: give both, cite both, and say they disagree.\n"
+    "- Put a citation after every figure, copied from the `SOURCE:` line of the "
+    "excerpt it came from.\n"
+    "- If the excerpts do not answer the question, say it is not covered. Do not infer."
+)
 
 
 # --- token estimation -------------------------------------------------------
@@ -380,6 +427,212 @@ def _print_summary(rows: list[dict], changed: list[str]) -> None:
         f"{'total':<{width}}  {len(totals):>6}  {round(sum(totals) / len(totals)):>6}  "
         f"{min(totals):>5}  {max(totals):>5}"
     )
+
+
+# --- retrieval ---------------------------------------------------------------
+
+
+def retrieve_chunks(question: str, k: int = 5) -> list[dict]:
+    """Return the k best chunks for a question, hybrid-scored and doc-diversified.
+
+    Each record is the stored chunk plus `vector_score`, `keyword_score` and `score`.
+    """
+    question = question.strip()
+    if not question:
+        return []
+
+    candidates = _vector_candidates(question, limit=max(k * _CANDIDATE_MULTIPLIER, k))
+    if not candidates:
+        return []
+
+    terms = _terms(question)
+    for candidate in candidates:
+        keyword = _keyword_score(terms, candidate)
+        candidate["keyword_score"] = keyword
+        candidate["score"] = _VECTOR_WEIGHT * candidate["vector_score"] + _KEYWORD_WEIGHT * keyword
+
+    candidates.sort(key=lambda row: (-row["score"], row["chunk_id"]))
+    return _diversify(candidates, k)
+
+
+def answer_docs(question: str, k: int = 5) -> DocAnswer:
+    """Answer a question from the corpus, with citations resolved back to real chunks."""
+    chunks = retrieve_chunks(question, k=k)
+    if not chunks:
+        return DocAnswer(
+            answer=(
+                "No policy documents were retrieved for that question, so it is not "
+                "covered by the corpus. Check that the document index is built "
+                "('make index')."
+            ),
+            citations=[],
+            chunks=[],
+        )
+
+    prompt = f"{_render_excerpts(chunks)}\n\n## Question\n\n{question.strip()}\n\n{_REMINDER}"
+    answer = llm.complete(prompt, system=_answer_system(), temperature=0.0, max_tokens=700).strip()
+
+    citations = _resolve_citations(answer, chunks)
+    return DocAnswer(answer=answer, citations=citations, chunks=[chunk["text"] for chunk in chunks])
+
+
+def _vector_candidates(question: str, limit: int) -> list[dict]:
+    """Vector top-N over doc_index, or [] when the index or provider is unavailable."""
+    try:
+        db = lancedb.connect(str(get_settings().lancedb_path))
+        if TABLE_NAME not in _table_names(db):
+            return []
+        table = db.open_table(TABLE_NAME)
+        if table.count_rows() == 0:
+            return []
+        vector = llm.embed([question])[0]
+        hits = table.search(vector).metric("cosine").limit(limit).to_list()
+    except Exception as exc:  # noqa: BLE001 - retrieval must never hard-fail
+        _LOG.warning("Document vector search failed (%s); no chunks retrieved.", exc)
+        return []
+
+    rows: list[dict] = []
+    for hit in hits:
+        row = {key: value for key, value in hit.items() if key != "vector"}
+        # LanceDB reports cosine distance; 1 - distance puts it on a similarity scale.
+        row["vector_score"] = 1.0 - float(hit["_distance"])
+        rows.append(row)
+    return rows
+
+
+def _keyword_score(terms: set[str], chunk: dict) -> float:
+    """Fraction of the question's content words present in the chunk's heading path.
+
+    Hybrid rather than pure vector because policy questions quote the document back
+    almost verbatim: "discount approval", "SLA tier", "escalation procedure" are all
+    section headings somewhere in the corpus. Lexical overlap catches that exactly,
+    while an embedding can rank a semantically adjacent section above the one whose
+    title is the question. Scored over the heading path rather than the body so a long
+    section cannot win on incidental word repetition.
+    """
+    if not terms:
+        return 0.0
+    haystack = _terms(f"{chunk.get('doc', '')} {chunk.get('heading_path', '')}")
+    if not haystack:
+        return 0.0
+    return sum(1 for term in terms if term in haystack) / len(terms)
+
+
+def _diversify(candidates: list[dict], k: int) -> list[dict]:
+    """Take the k best, allowing at most _MAX_PER_DOC chunks from one document.
+
+    Without the cap a single verbose document takes every slot, because its sections
+    all share the vocabulary that made it match in the first place, and the answer then
+    has nothing to compare against. The cap is lifted when the candidate pool spans
+    fewer than three documents: there is no crowding out to prevent, and starving the
+    prompt of context would be the worse failure.
+    """
+    if len({row["doc"] for row in candidates}) < _MIN_DOCS_FOR_CAP:
+        return candidates[:k]
+
+    selected: list[dict] = []
+    per_doc: dict[str, int] = {}
+    for row in candidates:
+        if per_doc.get(row["doc"], 0) >= _MAX_PER_DOC:
+            continue
+        selected.append(row)
+        per_doc[row["doc"]] = per_doc.get(row["doc"], 0) + 1
+        if len(selected) == k:
+            break
+    return selected
+
+
+# --- answer generation --------------------------------------------------------
+
+
+def _answer_system() -> str:
+    global _answer_prompt
+    if _answer_prompt is None:
+        if not ANSWER_PROMPT_PATH.exists():
+            raise FileNotFoundError(f"Answer prompt not found at {ANSWER_PROMPT_PATH}.")
+        _answer_prompt = ANSWER_PROMPT_PATH.read_text(encoding="utf-8").strip()
+    return _answer_prompt
+
+
+def _render_excerpts(chunks: list[dict]) -> str:
+    """Render the retrieved chunks with the exact citation string above each one.
+
+    The SOURCE line is written in the same `[doc.md § Section]` form the answer must
+    use, so citing correctly is copying rather than composing.
+    """
+    blocks = ["## Excerpts"]
+    for chunk in chunks:
+        blocks.append(
+            f"SOURCE: [{chunk['doc']} § {chunk['section']}]\n"
+            f"PATH: {chunk.get('heading_path', chunk['section'])}\n\n"
+            f"{chunk['text']}"
+        )
+    return "\n\n---\n\n".join(blocks)
+
+
+def _resolve_citations(answer: str, chunks: list[dict]) -> list[Citation]:
+    """Parse `[doc.md § Section]` markers out of the answer and match them to chunks.
+
+    A marker naming a document or section that was never retrieved is a fabricated
+    citation. It is dropped and logged rather than passed through: a citation the UI
+    cannot link to is worse than no citation, because it looks checkable and is not.
+
+    A section is resolvable if it names the chunk, any ancestor in its heading path, or
+    a heading that the chunker merged into its body. That last case is not leniency: a
+    short section merged forward keeps its heading inline so its vocabulary still
+    embeds, so the model reads a real heading over real retrieved text and cites it.
+    Calling that a hallucination would report a false positive on the metric that
+    exists to catch real ones.
+    """
+    by_key: dict[tuple[str, str], tuple[dict, str]] = {}
+    for chunk in chunks:
+        for section in _citable_sections(chunk):
+            by_key.setdefault((chunk["doc"].lower(), section.lower()), (chunk, section))
+
+    citations: list[Citation] = []
+    seen: set[tuple[str, str]] = set()
+    for match in _CITATION_RE.finditer(answer):
+        doc, section = match.group(1).strip(), match.group(2).strip()
+        key = (doc.lower(), section.lower())
+        resolved = by_key.get(key)
+        if resolved is None:
+            _LOG.warning("Hallucinated citation dropped: [%s | %s]", doc, section)
+            continue
+        if key in seen:
+            continue
+        seen.add(key)
+        chunk, canonical = resolved
+        citations.append(
+            Citation(
+                doc=chunk["doc"],
+                section=canonical,
+                chunk_id=chunk["chunk_id"],
+                score=round(float(chunk["score"]), 4),
+            )
+        )
+
+    if not citations and _CITATION_RE.search(answer):
+        _LOG.warning("Every citation in the answer failed to match a retrieved chunk.")
+    return citations
+
+
+def _citable_sections(chunk: dict) -> list[str]:
+    """Every section title that legitimately points at this chunk, as written.
+
+    The chunk's own heading first, so it wins the mapping when two chunks are eligible.
+    """
+    sections = [chunk["section"]]
+    sections.extend(part for part in chunk.get("heading_path", "").split(" > ") if part)
+    sections.extend(
+        match.group(2) for line in chunk["text"].splitlines() if (match := _HEADING_RE.match(line))
+    )
+    return [section.strip() for section in sections if section.strip()]
+
+
+def _terms(text: str) -> set[str]:
+    """Content words of a string: lowercase, alphanumeric, stopwords removed."""
+    words = re.findall(r"[a-z0-9]+", text.lower())
+    return {word for word in words if len(word) > 2 and word not in _STOPWORDS}
 
 
 def main() -> int:

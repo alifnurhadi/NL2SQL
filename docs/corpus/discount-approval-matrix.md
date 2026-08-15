@@ -11,7 +11,7 @@ applies identically to new business, expansion, and renewal — including
 retention discounts offered under `churn-playbook.md`. There is no separate,
 looser ladder for saves.
 
-## The matrix
+## Approval threshold by discount percentage
 
 | Discount off list | Approver | Turnaround |
 |---|---|---|
