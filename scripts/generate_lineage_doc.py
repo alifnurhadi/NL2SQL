@@ -74,9 +74,7 @@ def first_sentence(text: str) -> str:
 def mermaid_graph(manifest: dict) -> str:
     """Full project DAG, grouped into source, staging and mart layers."""
     models = {
-        uid: node
-        for uid, node in manifest["nodes"].items()
-        if node["resource_type"] == "model"
+        uid: node for uid, node in manifest["nodes"].items() if node["resource_type"] == "model"
     }
     sources = manifest["sources"]
 
@@ -106,13 +104,9 @@ def mermaid_graph(manifest: dict) -> str:
 def focus_graph(manifest: dict) -> str:
     """The path from raw sources through staging to the focus model only."""
     models = {
-        uid: node
-        for uid, node in manifest["nodes"].items()
-        if node["resource_type"] == "model"
+        uid: node for uid, node in manifest["nodes"].items() if node["resource_type"] == "model"
     }
-    target = next(
-        uid for uid, node in models.items() if node["name"] == FOCUS_MODEL
-    )
+    target = next(uid for uid, node in models.items() if node["name"] == FOCUS_MODEL)
     in_scope = ancestors(target, manifest) | {target}
 
     lines = ["graph LR"]
@@ -128,9 +122,7 @@ def focus_graph(manifest: dict) -> str:
     for uid in sorted(in_scope):
         for parent in sorted(manifest["parent_map"].get(uid, [])):
             if parent in in_scope:
-                lines.append(
-                    f"  {node_id(parent, manifest)} --> {node_id(uid, manifest)}"
-                )
+                lines.append(f"  {node_id(parent, manifest)} --> {node_id(uid, manifest)}")
     lines.append("  classDef focus stroke-width:3px;")
     return "\n".join(lines)
 
@@ -163,12 +155,8 @@ def model_table(manifest: dict, layer: str) -> str:
 
 def render(manifest: dict) -> str:
     counts = test_counts(manifest)
-    total_tests = sum(
-        1 for n in manifest["nodes"].values() if n["resource_type"] == "test"
-    )
-    model_count = sum(
-        1 for n in manifest["nodes"].values() if n["resource_type"] == "model"
-    )
+    total_tests = sum(1 for n in manifest["nodes"].values() if n["resource_type"] == "test")
+    model_count = sum(1 for n in manifest["nodes"].values() if n["resource_type"] == "model")
     source_count = len(manifest["sources"])
     untested = [
         n["name"]
