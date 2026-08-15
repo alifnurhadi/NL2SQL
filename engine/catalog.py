@@ -271,6 +271,18 @@ def render_for_prompt(
 # --- retrieval --------------------------------------------------------------
 
 
+def caveats_for(name: str) -> list[str]:
+    """Return the catalog caveats for one table, by bare or schema-qualified name.
+
+    Caveats live in a module-scope side table rather than on TableSpec, which is a
+    frozen PRD section 7 contract, so this is the accessor for everything outside
+    this module.
+    """
+    if not _CAVEATS and not _BUSINESS_RULES:
+        load_catalog()
+    return list(_CAVEATS.get(name.strip().lower().split(".")[-1], []))
+
+
 def composite_document(table: TableSpec) -> str:
     """Build the text that represents one table in the vector index.
 
