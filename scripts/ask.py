@@ -1,12 +1,12 @@
 """Ask the warehouse one question from the command line.
 
-The thinnest possible shell around `engine.nl2sql.answer_sql`: it renders what the
-pipeline already produced and adds nothing of its own. Every number shown here comes
-from the trace the engine emitted, so what the CLI reports and what the Streamlit UI
-reports in T27 cannot drift apart.
+The thinnest possible shell around `engine.agent.ask`: it renders what the agent already
+produced and adds nothing of its own. Every number shown here comes from the trace the
+agent emitted, so what the CLI reports and what the Streamlit UI reports in T27 cannot
+drift apart.
 
     python scripts/ask.py "What is total ARR by plan tier?"
-    python scripts/ask.py "..." --json      # SQLAnswer as JSON, for scripting
+    python scripts/ask.py "..." --json      # AgentAnswer as JSON, for scripting
     python scripts/ask.py "..." --explain   # plus the exact prompt the model received
 """
 
@@ -16,7 +16,6 @@ import argparse
 import dataclasses
 import json
 import sys
-import time
 
 from rich.console import Console
 from rich.panel import Panel
@@ -24,8 +23,8 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from engine.nl2sql import NL2SQLError, answer_sql, drain_trace
-from engine.types import CatalogError, LLMConfigError, SQLAnswer, SQLGuardError
+from engine.agent import ask as run_agent
+from engine.types import AgentAnswer, SQLAnswer
 
 # Rows printed. The answer itself may carry up to MAX_ROWS; a terminal is not where
 # anyone reads 500 of them, and --json exists for the case where something else does.
@@ -35,17 +34,11 @@ PREVIEW_ROWS = 20
 # table into unreadability.
 MAX_CELL_CHARS = 60
 
-# Trace event -> the timing line it feeds. Anything else in the trace is not a phase.
-PHASES = {
-    "nl2sql.retrieved": "retrieval",
-    "nl2sql.candidate": "generation",
-    "nl2sql.executed": "execution",
-    "nl2sql.explained": "explanation",
-}
-
-# Failures that mean the system is not set up rather than the question was bad. They
-# get a plain sentence and a distinct exit code, never a traceback.
-SETUP_ERRORS = (CatalogError, LLMConfigError, FileNotFoundError, NL2SQLError, SQLGuardError)
+# Exception types that mean the system is not set up rather than the question was bad.
+# The agent never raises, so these arrive as the `error_type` of a trace error step.
+SETUP_ERRORS = frozenset(
+    {"CatalogError", "LLMConfigError", "FileNotFoundError", "NL2SQLError", "SQLGuardError"}
+)
 
 EXIT_OK = 0
 EXIT_NO_ANSWER = 1
@@ -64,56 +57,79 @@ def main(argv: list[str] | None = None) -> int:
         "--json",
         action="store_true",
         dest="as_json",
-        help="Emit the SQLAnswer as JSON and print nothing else.",
+        help="Emit the AgentAnswer as JSON and print nothing else.",
     )
     parser.add_argument(
         "--explain",
         action="store_true",
         help="Also print the full prompt the model received.",
     )
-    parser.add_argument(
-        "--max-attempts",
-        type=int,
-        default=3,
-        help="Repair attempts before giving up (default: 3).",
-    )
     args = parser.parse_args(argv)
 
-    started = time.perf_counter()
-    try:
-        answer = answer_sql(args.question, max_attempts=args.max_attempts)
-    except SETUP_ERRORS as exc:
-        # stderr, so --json output stays parseable even when the run fails.
-        print(f"{type(exc).__name__}: {exc}", file=sys.stderr)
-        return EXIT_NOT_CONFIGURED
-    total_ms = int((time.perf_counter() - started) * 1000)
-    trace = drain_trace()
+    answer = run_agent(args.question)
+    failure = _failure(answer)
 
     if args.as_json:
         print(json.dumps(dataclasses.asdict(answer), indent=2, default=str))
     else:
-        _render(args.question, answer, trace, total_ms, explain=args.explain)
+        _render(args.question, answer, explain=args.explain)
 
-    return EXIT_NO_ANSWER if answer.error else EXIT_OK
+    if failure and failure.get("error_type") in SETUP_ERRORS:
+        # stderr, so --json output stays parseable even when the run fails.
+        print(f"{failure['error_type']}: {failure.get('error', '')}", file=sys.stderr)
+        return EXIT_NOT_CONFIGURED
+    if failure or (answer.sql_answer is not None and answer.sql_answer.error):
+        return EXIT_NO_ANSWER
+    return EXIT_OK
 
 
-def _render(
-    question: str,
-    answer: SQLAnswer,
-    trace: list[dict],
-    total_ms: int,
-    explain: bool,
-) -> None:
+def _failure(answer: AgentAnswer) -> dict | None:
+    """The payload of the last error step, or None if nothing failed."""
+    for step in reversed(answer.trace):
+        if step.get("step") == "error":
+            return dict(step.get("payload") or {"error": step.get("detail", "")})
+    return None
+
+
+def _render(question: str, answer: AgentAnswer, explain: bool) -> None:
     console.print()
     console.print(Panel(Text(question, style="bold"), title="Question", border_style="cyan"))
+    console.print(
+        Panel(
+            Text(answer.route.reason or "(no reason given)"),
+            title=f"Route: {answer.route.kind}",
+            border_style="blue",
+        )
+    )
 
-    tables = _retrieved(trace)
+    tables = _payload(answer, "retrieve_tables").get("scores") or {}
     if tables:
         console.print(_score_table(tables))
 
     if explain:
-        console.print(_prompt_panel(trace))
+        console.print(_prompt_panel(answer))
 
+    sql_answer = answer.sql_answer
+    if sql_answer is not None:
+        _render_sql(sql_answer)
+
+    if answer.doc_answer is not None and answer.doc_answer.citations:
+        console.print(_citation_table(answer))
+
+    # Text, not a bare string: citations are written `[refund-policy.md § Approvals]`, and
+    # rich reads square brackets as style markup and silently deletes them. The one thing
+    # a grounded answer must not lose is where it came from.
+    console.print(Panel(Text(answer.answer or "(no answer)"), title="Answer"))
+    console.print(_timing_table(answer))
+    # The timing table cannot show this: on the hybrid path the step rows overlap in real
+    # time, so the one line that says what concurrency bought goes underneath it.
+    for step in answer.trace:
+        if step.get("step") == "parallel":
+            console.print(f"[dim]{step['detail']}[/dim]")
+    console.print()
+
+
+def _render_sql(answer: SQLAnswer) -> None:
     if answer.sql:
         console.print(
             Panel(
@@ -131,26 +147,31 @@ def _render(
     else:
         console.print("[yellow]The query returned no rows.[/yellow]")
 
-    console.print(Panel(answer.explanation or "(no explanation)", title="Answer"))
-    console.print(_timing_table(trace, total_ms))
-    console.print()
 
-
-def _retrieved(trace: list[dict]) -> dict[str, float]:
-    """Table scores from the last retrieval in the trace, or {} if there was none."""
-    for record in reversed(trace):
-        if record.get("event") == "nl2sql.retrieved":
-            scores = record.get("scores") or {}
-            return {str(name): float(score) for name, score in scores.items()}
+def _payload(answer: AgentAnswer, step: str) -> dict:
+    """The payload of the last step with this name, or {} if the path never ran it."""
+    for record in reversed(answer.trace):
+        if record.get("step") == step:
+            return dict(record.get("payload") or {})
     return {}
 
 
-def _score_table(scores: dict[str, float]) -> Table:
+def _score_table(scores: dict) -> Table:
     table = Table(title="Retrieved tables", title_justify="left", header_style="bold")
     table.add_column("table")
     table.add_column("score", justify="right")
     for name, score in scores.items():
-        table.add_row(name, f"{score:.3f}")
+        table.add_row(str(name), f"{float(score):.3f}")
+    return table
+
+
+def _citation_table(answer: AgentAnswer) -> Table:
+    table = Table(title="Citations", title_justify="left", header_style="bold")
+    table.add_column("document")
+    table.add_column("section")
+    table.add_column("score", justify="right")
+    for citation in answer.doc_answer.citations:
+        table.add_row(citation.doc, citation.section, f"{citation.score:.3f}")
     return table
 
 
@@ -192,49 +213,53 @@ def _cell(value: object) -> str:
     return text if len(text) <= MAX_CELL_CHARS else text[: MAX_CELL_CHARS - 1] + "…"
 
 
-def _timing_table(trace: list[dict], total_ms: int) -> Table:
-    """Per-phase timings, summed over attempts, with the remainder made explicit.
+def _timing_table(answer: AgentAnswer) -> Table:
+    """Per-step timings from the agent trace, with the remainder made explicit.
 
-    A repair loop runs generation more than once, so these are totals rather than
-    single-call latencies; the attempt count is on the SQL panel. The `other` line is
-    the difference between the phases and the wall clock, which is where prompt
-    rendering and process overhead show up. Without it the three numbers quietly fail
-    to add up to the total and the reader is left guessing which one is lying.
+    A repair loop runs generation more than once, so a step can appear twice; the rows
+    are totals and the `calls` column says how many. The `other` row is the difference
+    between the steps and the wall clock, which is where prompt rendering and process
+    overhead show up. Without it the numbers quietly fail to add up to the total and the
+    reader is left guessing which one is lying.
+
+    On the hybrid path the steps overlap in real time, so their sum can exceed the wall
+    clock. That is the concurrency working, and the `parallel` step reports both numbers,
+    so `other` is floored at zero rather than shown as a negative.
     """
-    measured: dict[str, int] = dict.fromkeys(PHASES.values(), 0)
-    counts: dict[str, int] = dict.fromkeys(PHASES.values(), 0)
-    for record in trace:
-        phase = PHASES.get(str(record.get("event")))
-        if phase is None:
+    measured: dict[str, int] = {}
+    counts: dict[str, int] = {}
+    for record in answer.trace:
+        step = str(record.get("step"))
+        if step == "parallel":
+            # Its ms is the wall clock of the two steps already listed above it.
             continue
-        measured[phase] += int(record.get("elapsed_ms") or 0)
-        counts[phase] += 1
+        measured[step] = measured.get(step, 0) + int(record.get("ms") or 0)
+        counts[step] = counts.get(step, 0) + 1
 
     table = Table(title="Timing", title_justify="left", header_style="bold")
-    table.add_column("phase")
+    table.add_column("step")
     table.add_column("ms", justify="right")
     table.add_column("calls", justify="right")
-    for phase, elapsed in measured.items():
-        table.add_row(phase, f"{elapsed:,}", str(counts[phase]))
-    table.add_row("other", f"{max(total_ms - sum(measured.values()), 0):,}", "")
-    table.add_row("total", f"{total_ms:,}", "", style="bold")
+    for step, elapsed in measured.items():
+        table.add_row(step, f"{elapsed:,}", str(counts[step]))
+    table.add_row("other", f"{max(answer.latency_ms - sum(measured.values()), 0):,}", "")
+    table.add_row("total", f"{answer.latency_ms:,}", "", style="bold")
     return table
 
 
-def _prompt_panel(trace: list[dict]) -> Panel:
+def _prompt_panel(answer: AgentAnswer) -> Panel:
     """The exact system and user prompt of the last generation call."""
-    for record in reversed(trace):
-        if record.get("event") == "nl2sql.prompt":
-            body = (
-                f"### System\n\n{record.get('system', '')}\n\n"
-                f"### User\n\n{record.get('prompt', '')}"
-            )
-            return Panel(
-                Syntax(body, "markdown", theme="ansi_dark", word_wrap=True),
-                title="Prompt as sent",
-                border_style="magenta",
-            )
-    return Panel("No prompt was rendered: retrieval returned nothing.", title="Prompt as sent")
+    payload = _payload(answer, "generate_sql")
+    if "prompt" in payload:
+        body = (
+            f"### System\n\n{payload.get('system', '')}\n\n### User\n\n{payload.get('prompt', '')}"
+        )
+        return Panel(
+            Syntax(body, "markdown", theme="ansi_dark", word_wrap=True),
+            title="Prompt as sent",
+            border_style="magenta",
+        )
+    return Panel("No SQL prompt was rendered on this route.", title="Prompt as sent")
 
 
 if __name__ == "__main__":

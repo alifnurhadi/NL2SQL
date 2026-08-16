@@ -255,7 +255,14 @@ def answer_sql(question: str, max_attempts: int = 3) -> SQLAnswer:
             continue
 
         try:
+            guard_started = time.perf_counter()
             validated = validate_sql(sql)
+            _trace(
+                "nl2sql.validated",
+                tables=validated.tables_touched,
+                readonly=validated.is_readonly,
+                elapsed_ms=_since(guard_started),
+            )
             rows, columns = execute_sql(validated)
         except SQLGuardError as exc:
             last_error = f"Your SQL was rejected by the safety validator: {exc}"
