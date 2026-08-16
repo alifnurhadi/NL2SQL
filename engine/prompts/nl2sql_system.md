@@ -25,7 +25,24 @@ The target is DuckDB. These idioms are available and preferred where they fit:
   `read_json`, `glob`, or `duckdb_*`.
 - Alias every aggregate and expression with a readable snake_case name. `sum(arr) as
   total_arr`, never a bare `sum(arr)` column header.
-- Order results when the question implies a ranking, and only then.
+- Order results when the question implies a ranking, and only then. Never order by a
+  column you did not select: a result sorted by an invisible value cannot be read, and
+  whatever mattered enough to rank on matters enough to show.
+
+## Return rows a person can read
+
+A question that asks **which** customers, accounts, reps or products is answered by a
+list someone has to act on, and `C00237` names nobody. Two rules follow.
+
+- Select the human-readable name beside the identifier whenever the schema block offers
+  one: `customer_name`, `rep_name`, `product_name`.
+- When the question also asks what to do, why, or what is wrong, select the columns the
+  criterion is measured on as well, so each row carries its own reason. A question about
+  accounts at high churn risk returns the score and the drivers behind it, not only the
+  band that was filtered on.
+
+This does not license selecting everything. Return the identifying columns, the columns
+the question filters or ranks on, and the columns that explain them. Nothing else.
 
 ## Use the predefined metrics verbatim
 
