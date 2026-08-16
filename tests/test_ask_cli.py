@@ -1,8 +1,8 @@
 """Tests for the ask CLI.
 
-Hermetic. `answer_sql` is stubbed, so nothing here retrieves, prompts a model or opens
-the warehouse; what is under test is the rendering, the JSON contract and the exit
-codes, which is all the CLI actually owns.
+Hermetic. `engine.agent.ask` is stubbed, so nothing here routes, retrieves, prompts a
+model or opens the warehouse; what is under test is the rendering, the JSON contract and
+the exit codes, which is all the CLI actually owns.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import json
 import pytest
 from rich.console import Console
 
-from engine.types import CatalogError, SQLAnswer
+from engine.types import AgentAnswer, Citation, DocAnswer, Route, SQLAnswer
 from scripts import ask
 
 
@@ -24,7 +24,7 @@ def wide_console(monkeypatch):
 
 
 @pytest.fixture
-def answer() -> SQLAnswer:
+def sql_answer() -> SQLAnswer:
     return SQLAnswer(
         sql="select plan_tier, sum(arr) as total_arr from marts.mart_customer_health "
         "group by plan_tier",
@@ -42,34 +42,56 @@ def answer() -> SQLAnswer:
 def trace() -> list[dict]:
     return [
         {
-            "event": "nl2sql.retrieved",
-            "tables": ["mart_customer_health"],
-            "scores": {"mart_customer_health": 0.71, "dim_customer": 0.63},
-            "elapsed_ms": 40,
+            "step": "route",
+            "detail": "Sent to sql: asks for rows.",
+            "ms": 700,
+            "payload": {"kind": "sql", "reason": "asks for rows."},
         },
         {
-            "event": "nl2sql.prompt",
-            "prompt": "## Schema\n\nCREATE TABLE marts.mart_customer_health",
-            "system": "You write DuckDB SQL.",
+            "step": "retrieve_tables",
+            "detail": "Matched 1 catalog table(s): mart_customer_health.",
+            "ms": 40,
+            "payload": {
+                "tables": ["mart_customer_health"],
+                "scores": {"mart_customer_health": 0.71, "dim_customer": 0.63},
+            },
         },
-        {"event": "nl2sql.candidate", "elapsed_ms": 900},
-        {"event": "nl2sql.executed", "elapsed_ms": 12},
-        {"event": "nl2sql.explained", "elapsed_ms": 300},
+        {
+            "step": "generate_sql",
+            "detail": "Wrote a candidate query.",
+            "ms": 900,
+            "payload": {
+                "sql": "select 1",
+                "prompt": "## Schema\n\nCREATE TABLE marts.mart_customer_health",
+                "system": "You write DuckDB SQL.",
+            },
+        },
+        {"step": "execute_sql", "detail": "Query returned 2 row(s).", "ms": 12, "payload": {}},
     ]
 
 
+def _agent_answer(sql_answer, trace, **overrides) -> AgentAnswer:
+    defaults = {
+        "answer": "Enterprise carries the most ARR.",
+        "route": Route(kind="sql", reason="asks for rows."),
+        "sql_answer": sql_answer,
+        "doc_answer": None,
+        "trace": trace,
+        "latency_ms": 1700,
+    }
+    return AgentAnswer(**{**defaults, **overrides})
+
+
 @pytest.fixture
-def stub(monkeypatch, answer, trace):
-    """Wire answer_sql and drain_trace, and report the arguments the CLI passed."""
+def stub(monkeypatch, sql_answer, trace):
+    """Wire the agent and report the question the CLI passed it."""
     seen: dict = {}
 
-    def fake_answer_sql(question: str, max_attempts: int = 3) -> SQLAnswer:
+    def fake_ask(question: str) -> AgentAnswer:
         seen["question"] = question
-        seen["max_attempts"] = max_attempts
-        return seen.get("result", answer)
+        return seen.get("result", _agent_answer(sql_answer, trace))
 
-    monkeypatch.setattr(ask, "answer_sql", fake_answer_sql)
-    monkeypatch.setattr(ask, "drain_trace", lambda: trace)
+    monkeypatch.setattr(ask, "run_agent", fake_ask)
     return seen
 
 
@@ -78,28 +100,28 @@ def test_exit_zero_and_renders_every_section(stub, capsys):
 
     out = capsys.readouterr().out
     assert "What is total ARR by plan tier?" in out
+    assert "Route: sql" in out
     assert "Retrieved tables" in out and "0.710" in out
     assert "group by" in out
     assert "enterprise" in out and "18,342,100.00" in out
     assert "Enterprise carries the most ARR." in out
-    for phase in ("retrieval", "generation", "execution", "total"):
-        assert phase in out
+    for step in ("route", "retrieve_tables", "generate_sql", "total"):
+        assert step in out
 
 
-def test_question_and_attempts_reach_the_engine(stub):
-    ask.main(["how many customers", "--max-attempts", "5"])
+def test_the_question_reaches_the_agent(stub):
+    ask.main(["how many customers"])
     assert stub["question"] == "how many customers"
-    assert stub["max_attempts"] == 5
 
 
 def test_json_mode_is_machine_readable(stub, capsys):
     assert ask.main(["q", "--json"]) == ask.EXIT_OK
 
     payload = json.loads(capsys.readouterr().out)
-    assert payload["error"] is None
-    assert payload["rows"][0]["plan_tier"] == "enterprise"
-    assert payload["columns"] == ["plan_tier", "total_arr", "customers"]
-    assert payload["attempts"] == 1
+    assert payload["route"]["kind"] == "sql"
+    assert payload["latency_ms"] == 1700
+    assert payload["sql_answer"]["rows"][0]["plan_tier"] == "enterprise"
+    assert payload["trace"][0]["step"] == "route"
 
 
 def test_json_mode_prints_only_json(stub, capsys):
@@ -108,30 +130,44 @@ def test_json_mode_prints_only_json(stub, capsys):
     assert "Retrieved tables" not in capsys.readouterr().out
 
 
-def test_error_answer_exits_non_zero(stub, capsys, answer):
-    stub["result"] = SQLAnswer(
-        sql=None,
-        rows=[],
-        columns=[],
-        explanation="I could not produce a working query.",
-        attempts=3,
-        error="Binder Error: no such column",
+def test_error_answer_exits_non_zero(stub, capsys, sql_answer, trace):
+    stub["result"] = _agent_answer(
+        SQLAnswer(
+            sql=None,
+            rows=[],
+            columns=[],
+            explanation="I could not produce a working query.",
+            attempts=3,
+            error="Binder Error: no such column",
+        ),
+        trace,
+        answer="I could not produce a working query.",
     )
 
     assert ask.main(["q"]) == ask.EXIT_NO_ANSWER
     assert "Binder Error" in capsys.readouterr().out
 
 
-def test_setup_failure_is_a_sentence_on_stderr_not_a_traceback(monkeypatch, capsys):
-    def boom(question: str, max_attempts: int = 3) -> SQLAnswer:
-        raise CatalogError("catalog/semantic.yml is missing")
-
-    monkeypatch.setattr(ask, "answer_sql", boom)
+def test_setup_failure_is_a_sentence_on_stderr_not_a_traceback(stub, capsys, trace):
+    """The agent never raises, so a broken setup arrives as an error step."""
+    stub["result"] = _agent_answer(
+        None,
+        [
+            *trace,
+            {
+                "step": "error",
+                "detail": "answer_sql failed",
+                "ms": 0,
+                "payload": {"error_type": "CatalogError", "error": "semantic.yml is missing"},
+            },
+        ],
+        answer="I could not answer that question.",
+    )
 
     assert ask.main(["q", "--json"]) == ask.EXIT_NOT_CONFIGURED
     captured = capsys.readouterr()
-    assert captured.out == ""
-    assert "CatalogError: catalog/semantic.yml is missing" in captured.err
+    assert "CatalogError: semantic.yml is missing" in captured.err
+    json.loads(captured.out)  # stdout is still nothing but JSON
 
 
 def test_explain_prints_the_prompt_as_sent(stub, capsys):
@@ -146,13 +182,50 @@ def test_prompt_is_hidden_without_explain(stub, capsys):
     assert "Prompt as sent" not in capsys.readouterr().out
 
 
-def test_rows_beyond_the_preview_are_trimmed_and_counted(stub, capsys):
-    stub["result"] = SQLAnswer(
-        sql="select 1",
-        rows=[{"n": index} for index in range(ask.PREVIEW_ROWS + 5)],
-        columns=["n"],
-        explanation="ok",
-        attempts=1,
+def test_docs_route_renders_citations_and_no_sql(stub, capsys):
+    stub["result"] = _agent_answer(
+        None,
+        [{"step": "route", "detail": "Sent to docs.", "ms": 700}],
+        answer="Refunds over 30 days need approval [refund-policy.md § Approvals].",
+        route=Route(kind="docs", reason="policy question."),
+        doc_answer=DocAnswer(
+            answer="Refunds over 30 days need approval.",
+            citations=[
+                Citation(doc="refund-policy.md", section="Approvals", chunk_id="c-1", score=0.77)
+            ],
+            chunks=["..."],
+        ),
+    )
+
+    assert ask.main(["q"]) == ask.EXIT_OK
+    out = capsys.readouterr().out
+    assert "Route: docs" in out
+    assert "refund-policy.md" in out and "Approvals" in out
+    assert "SQL (attempt" not in out
+
+
+def test_inline_citations_survive_the_answer_panel(stub, capsys):
+    """Rich reads `[doc.md § Section]` as style markup and deletes it unless it is Text."""
+    stub["result"] = _agent_answer(
+        None,
+        [{"step": "route", "detail": "Sent to docs.", "ms": 700}],
+        answer="Escalate within 5 business days [churn-playbook.md § Save case].",
+    )
+
+    ask.main(["q"])
+    assert "[churn-playbook.md § Save case]" in capsys.readouterr().out
+
+
+def test_rows_beyond_the_preview_are_trimmed_and_counted(stub, capsys, trace):
+    stub["result"] = _agent_answer(
+        SQLAnswer(
+            sql="select 1",
+            rows=[{"n": index} for index in range(ask.PREVIEW_ROWS + 5)],
+            columns=["n"],
+            explanation="ok",
+            attempts=1,
+        ),
+        trace,
     )
 
     ask.main(["q"])
@@ -160,13 +233,16 @@ def test_rows_beyond_the_preview_are_trimmed_and_counted(stub, capsys):
     assert f"{ask.PREVIEW_ROWS + 5} row(s), showing the first {ask.PREVIEW_ROWS}" in out
 
 
-def test_zero_rows_is_not_an_error(stub, capsys):
-    stub["result"] = SQLAnswer(
-        sql="select 1 where false",
-        rows=[],
-        columns=["n"],
-        explanation="Nothing matched.",
-        attempts=1,
+def test_zero_rows_is_not_an_error(stub, capsys, trace):
+    stub["result"] = _agent_answer(
+        SQLAnswer(
+            sql="select 1 where false",
+            rows=[],
+            columns=["n"],
+            explanation="Nothing matched.",
+            attempts=1,
+        ),
+        trace,
     )
 
     assert ask.main(["q"]) == ask.EXIT_OK
@@ -174,34 +250,60 @@ def test_zero_rows_is_not_an_error(stub, capsys):
 
 
 def test_timing_other_row_absorbs_untraced_time(stub, capsys):
-    """The phase totals plus `other` must equal the wall clock, never exceed it."""
+    """The step totals plus `other` must equal the wall clock, never exceed it."""
     ask.main(["q"])
     out = capsys.readouterr().out
     assert "other" in out
     assert "total" in out
 
 
-def test_null_cell_renders_as_a_dash(stub, capsys):
-    stub["result"] = SQLAnswer(
-        sql="select 1",
-        rows=[{"customer_id": "C1", "last_seen": None}],
-        columns=["customer_id", "last_seen"],
-        explanation="ok",
-        attempts=1,
+def test_overlapping_hybrid_steps_do_not_produce_a_negative_remainder(stub, capsys, trace):
+    stub["result"] = _agent_answer(
+        None,
+        [
+            {"step": "execute_sql", "detail": "ok", "ms": 9000},
+            {"step": "answer_docs", "detail": "ok", "ms": 9000},
+            {
+                "step": "parallel",
+                "detail": "ran together",
+                "ms": 9200,
+                "payload": {"serial_ms": 18000},
+            },
+        ],
+        latency_ms=9500,
+    )
+
+    ask.main(["q"])
+    assert "-" not in capsys.readouterr().out.split("other")[1].split("total")[0]
+
+
+def test_null_cell_renders_as_a_dash(stub, capsys, trace):
+    stub["result"] = _agent_answer(
+        SQLAnswer(
+            sql="select 1",
+            rows=[{"customer_id": "C1", "last_seen": None}],
+            columns=["customer_id", "last_seen"],
+            explanation="ok",
+            attempts=1,
+        ),
+        trace,
     )
 
     ask.main(["q"])
     assert "-" in capsys.readouterr().out
 
 
-def test_all_null_column_still_appears(stub, capsys):
+def test_all_null_column_still_appears(stub, capsys, trace):
     """Columns come from SQLAnswer.columns, not from the first row's keys."""
-    stub["result"] = SQLAnswer(
-        sql="select 1",
-        rows=[{"customer_id": "C1"}],
-        columns=["customer_id", "churn_score"],
-        explanation="ok",
-        attempts=1,
+    stub["result"] = _agent_answer(
+        SQLAnswer(
+            sql="select 1",
+            rows=[{"customer_id": "C1"}],
+            columns=["customer_id", "churn_score"],
+            explanation="ok",
+            attempts=1,
+        ),
+        trace,
     )
 
     ask.main(["q"])

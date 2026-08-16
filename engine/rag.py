@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import logging
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -66,6 +67,14 @@ _STOPWORDS = frozenset(
 )
 
 _answer_prompt: str | None = None
+
+# Retrieval trace, mirroring the one in `engine.nl2sql`: a ring buffer the caller drains.
+# `engine.agent` turns these records into the document half of the answer trace, which is
+# what the demo puts on screen, so the timings have to be measured here rather than
+# guessed from the outside. Bounded for the same reason as the nl2sql one - a long
+# Streamlit session must not accumulate every excerpt it has ever retrieved.
+TRACE: list[dict] = []
+_TRACE_LIMIT = 200
 
 # Repeated after the question rather than left to the system prompt alone. Answering
 # from the first excerpt that contains a number is the default failure mode, and it is
@@ -455,9 +464,29 @@ def retrieve_chunks(question: str, k: int = 5) -> list[dict]:
     return _diversify(candidates, k)
 
 
+def drain_trace() -> list[dict]:
+    """Return the retrieval trace records collected so far and clear the buffer."""
+    records = list(TRACE)
+    TRACE.clear()
+    return records
+
+
+def _trace(event: str, **fields: object) -> None:
+    TRACE.append({"event": event, **fields})
+    del TRACE[:-_TRACE_LIMIT]
+
+
 def answer_docs(question: str, k: int = 5) -> DocAnswer:
     """Answer a question from the corpus, with citations resolved back to real chunks."""
+    started = time.perf_counter()
     chunks = retrieve_chunks(question, k=k)
+    _trace(
+        "rag.retrieved",
+        chunks=len(chunks),
+        docs=sorted({str(chunk["doc"]) for chunk in chunks}),
+        top_score=round(float(chunks[0]["score"]), 3) if chunks else 0.0,
+        elapsed_ms=int((time.perf_counter() - started) * 1000),
+    )
     if not chunks:
         return DocAnswer(
             answer=(
@@ -470,9 +499,16 @@ def answer_docs(question: str, k: int = 5) -> DocAnswer:
         )
 
     prompt = f"{_render_excerpts(chunks)}\n\n## Question\n\n{question.strip()}\n\n{_REMINDER}"
+    generation_started = time.perf_counter()
     answer = llm.complete(prompt, system=_answer_system(), temperature=0.0, max_tokens=700).strip()
 
     citations = _resolve_citations(answer, chunks)
+    _trace(
+        "rag.answered",
+        chars=len(answer),
+        citations=len(citations),
+        elapsed_ms=int((time.perf_counter() - generation_started) * 1000),
+    )
     return DocAnswer(answer=answer, citations=citations, chunks=[chunk["text"] for chunk in chunks])
 
 
