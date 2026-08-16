@@ -13,13 +13,19 @@ import json
 import logging
 import re
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
 import duckdb
 
 from engine import llm
-from engine.catalog import caveats_for, render_for_prompt, retrieve_tables
+from engine.catalog import (
+    caveats_for,
+    last_retrieval_scores,
+    render_for_prompt,
+    retrieve_tables,
+)
 from engine.config import REPO_ROOT, get_db, get_settings
 from engine.guards import validate_sql
 from engine.types import SQLAnswer, SQLGuardError, TableSpec, ValidatedSQL
@@ -37,7 +43,9 @@ _TEMPERATURE = 0.0
 _MAX_TOKENS = 1200
 
 # The trace is a ring buffer rather than an unbounded list so a long-running Streamlit
-# session cannot accumulate every prompt it has ever rendered.
+# session cannot accumulate every prompt it has ever rendered. Records carry the full
+# prompt text, which is what `ask.py --explain` and the T27 debug pane display, so the
+# cap is what bounds the memory: a few megabytes at worst, and only if nothing drains it.
 _TRACE_LIMIT = 200
 
 TRACE: list[dict] = []
@@ -139,20 +147,30 @@ def generate_sql(
         "nl2sql.prompt",
         question=question,
         tables=[table.name for table in tables],
+        prompt=prompt,
+        system=_system(),
         prompt_chars=len(prompt),
         system_chars=len(_system()),
         repair=bool(error_context),
     )
 
+    started = time.perf_counter()
     raw = llm.complete(
         prompt,
         system=_system(),
         temperature=_TEMPERATURE,
         max_tokens=_MAX_TOKENS,
     )
+    elapsed_ms = _since(started)
     sql, reasoning = _parse_response(raw)
 
-    _trace("nl2sql.candidate", sql=sql, reasoning=reasoning, response_chars=len(raw))
+    _trace(
+        "nl2sql.candidate",
+        sql=sql,
+        reasoning=reasoning,
+        response_chars=len(raw),
+        elapsed_ms=elapsed_ms,
+    )
     return sql, reasoning
 
 
@@ -165,6 +183,7 @@ def execute_sql(validated: ValidatedSQL) -> tuple[list[dict], list[str]]:
     """
     settings = get_settings()
     connection = get_db()
+    started = time.perf_counter()
     try:
         # The guard accepts a bare catalog table name as well as a marts-qualified one,
         # but DuckDB's search_path is empty by default, so the bare form would fail to
@@ -175,13 +194,20 @@ def execute_sql(validated: ValidatedSQL) -> tuple[list[dict], list[str]]:
         # One row past the cap, so truncation can be detected rather than guessed at.
         fetched = cursor.fetchmany(settings.max_rows + 1)
     finally:
+        elapsed_ms = _since(started)
         connection.close()
 
     rows = [
         {column: _jsonable(value) for column, value in zip(columns, record, strict=False)}
         for record in fetched[: settings.max_rows]
     ]
-    _trace("nl2sql.executed", rows=len(rows), columns=columns, truncated=len(fetched) > len(rows))
+    _trace(
+        "nl2sql.executed",
+        rows=len(rows),
+        columns=columns,
+        truncated=len(fetched) > len(rows),
+        elapsed_ms=elapsed_ms,
+    )
     return rows, columns
 
 
@@ -191,7 +217,14 @@ def answer_sql(question: str, max_attempts: int = 3) -> SQLAnswer:
     Tables are retrieved once and reused across attempts: the retrieval is not what
     failed, and re-running it would re-embed the question on every repair.
     """
+    started = time.perf_counter()
     tables = retrieve_tables(question)
+    _trace(
+        "nl2sql.retrieved",
+        tables=[table.name for table in tables],
+        scores=last_retrieval_scores(),
+        elapsed_ms=_since(started),
+    )
     if not tables:
         return SQLAnswer(
             sql=None,
@@ -339,6 +372,7 @@ def _explain(question: str, validated: ValidatedSQL, rows: list[dict], reasoning
     sections.append(f"## How the query was built\n\n{reasoning or 'not stated'}")
     prompt = "\n\n".join(sections)
 
+    started = time.perf_counter()
     try:
         answer = llm.complete(
             prompt,
@@ -349,6 +383,7 @@ def _explain(question: str, validated: ValidatedSQL, rows: list[dict], reasoning
     except Exception as exc:  # noqa: BLE001 - a missing prose layer must not lose the rows
         _LOG.warning("Explanation generation failed (%s); returning the row count.", exc)
         answer = f"The query returned {len(rows)} row(s). See the table for the values."
+    _trace("nl2sql.explained", elapsed_ms=_since(started), chars=len(answer))
 
     _warn_on_unsupported_figures(answer, question, rows)
 
@@ -659,6 +694,11 @@ def _clean_sql(sql: str) -> str:
 
 
 # --- trace ------------------------------------------------------------------
+
+
+def _since(started: float) -> int:
+    """Milliseconds elapsed since a perf_counter reading."""
+    return int((time.perf_counter() - started) * 1000)
 
 
 def _trace(event: str, **fields: object) -> None:

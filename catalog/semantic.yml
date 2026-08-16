@@ -364,6 +364,7 @@ tables:
       - "customer_id is not unique here. Any count of customers must use count(distinct customer_id) or filter is_current = true, or it will overcount customers who changed tier."
       - "account_manager_id reflects current ownership on every historical row, so it cannot answer who owned the account at a past date."
       - "The 895 rows cover 800 distinct customers. The difference is tier history, not extra customers."
+      - "Join a fact to this table on customer_sk, never on customer_id. Every fact already carries the point-in-time customer_sk; joining on customer_id matches all of a customer's historical rows and inflates any average or sum over the fact."
 
   - name: dim_product
     description: >
