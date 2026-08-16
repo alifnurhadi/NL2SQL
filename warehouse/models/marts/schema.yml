@@ -597,7 +597,8 @@ models:
         contains_pii: true
     columns:
       - name: customer_sk
-        description: Surrogate key of the customer's current dim_customer row.
+        description: Surrogate key of the customer's current dim_customer row. Join a
+          fact to this table on customer_id instead, since superseded rows are absent here.
         tests:
           - unique
           - not_null

@@ -211,6 +211,76 @@ def test_join_partner_below_the_floor_is_left_out(stub_scores):
     assert names == ["mart_customer_health"]
 
 
+# --- named-column rescue ------------------------------------------------------
+
+# The real scores behind the T18 gate failure: every table carrying `industry` sat
+# below the join floor, so the prompt had no column to group by and the model reached
+# for a table it had never been shown.
+_INDUSTRY_SCORES = {
+    "fct_invoice": 0.659,
+    "fct_payment": 0.625,
+    "dim_product": 0.578,
+    "mart_customer_health": 0.570,
+    "fct_usage_daily": 0.560,
+    "fct_support_ticket": 0.517,
+    "dim_sales_rep": 0.516,
+    "dim_customer": 0.503,
+    "dim_date": 0.489,
+}
+
+
+def test_named_column_rescues_a_partner_the_score_left_out(stub_scores):
+    stub_scores(_INDUSTRY_SCORES)
+    names = [
+        table.name
+        for table in retrieve_tables("What is the average invoice amount by industry?", k=3)
+    ]
+    assert names[:3] == ["fct_invoice", "fct_payment", "dim_product"]
+    assert "dim_customer" in names, "the only dimension carrying industry must reach the prompt"
+
+
+def test_rescue_prefers_the_closer_of_two_tables_carrying_the_column(stub_scores):
+    """industry lives on dim_customer and mart_customer_health; score breaks the tie."""
+    stub_scores(_INDUSTRY_SCORES)
+    tables = retrieve_tables("What is the average invoice amount by industry?", k=3)
+    rescued = [table.name for table in tables[3:]]
+    assert rescued[0] == "mart_customer_health"
+
+
+def test_rescue_does_not_fire_when_a_selected_table_already_has_the_column(stub_scores):
+    """mart_customer_health carries industry itself, so nothing needs pulling in."""
+    stub_scores(
+        {
+            "mart_customer_health": 0.80,
+            "dim_customer": 0.42,
+            "fct_invoice": 0.41,
+            "dim_product": 0.10,
+        }
+    )
+    names = [table.name for table in retrieve_tables("customers by industry", k=1)]
+    assert names == ["mart_customer_health"]
+
+
+def test_rescue_follows_declared_joins_only(stub_scores):
+    """dim_product declares no join to a customer dimension, so industry stays unreachable."""
+    stub_scores({"dim_product": 0.70, "dim_customer": 0.40, "mart_customer_health": 0.39})
+    names = [table.name for table in retrieve_tables("product revenue by industry", k=1)]
+    assert names == ["dim_product"]
+
+
+def test_a_bare_term_does_not_name_a_column(stub_scores):
+    """`customer` alone must not count as naming customer_since, or every term matches."""
+    stub_scores({"fct_payment": 0.70, "dim_customer": 0.40, "fct_invoice": 0.39})
+    names = [table.name for table in retrieve_tables("customer", k=1)]
+    assert names == ["fct_payment"]
+
+
+def test_rescue_respects_the_expansion_budget(stub_scores):
+    stub_scores(_INDUSTRY_SCORES)
+    tables = retrieve_tables("What is the average invoice amount by industry?", k=3)
+    assert len(tables) <= 5
+
+
 def test_result_is_capped_at_k_plus_two(stub_scores):
     stub_scores(
         {

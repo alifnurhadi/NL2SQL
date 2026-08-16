@@ -43,7 +43,8 @@ tables:
     columns:
       - name: customer_sk
         type: varchar
-        description: Surrogate key of the customer's current dim_customer row.
+        description: Surrogate key of the customer's current dim_customer row. Join a
+          fact to this table on customer_id instead, since superseded rows are absent here.
         synonyms: ["customer surrogate key", "customer key"]
         is_pii: false
       - name: customer_id

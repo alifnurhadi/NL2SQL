@@ -113,6 +113,12 @@ _SCHEMA_NAME: str = _DEFAULT_SCHEMA
 # Extras per catalog path: (business rules, caveats by table name, schema name).
 _EXTRAS: dict[Path, tuple[list[str], dict[str, list[str]], str]] = {}
 
+# Scores behind the most recent retrieve_tables call, for display only. The return
+# type is a PRD section 7 contract that carries no score, and the numbers are worth
+# showing: a wrong answer built on a 0.45 match is a retrieval problem, and the CLI
+# and the UI can only say so if the score reaches them.
+_LAST_SCORES: dict[str, float] = {}
+
 
 def load_catalog(path: str | None = None) -> Catalog:
     """Parse the semantic catalog into typed objects, caching by path.
@@ -368,6 +374,7 @@ def retrieve_tables(question: str, k: int = 3) -> list[TableSpec]:
     is capped and sorted by score so the same question always renders the same prompt.
     """
     catalog = load_catalog()
+    _LAST_SCORES.clear()
     if not catalog.tables:
         return []
 
@@ -393,6 +400,14 @@ def retrieve_tables(question: str, k: int = 3) -> list[TableSpec]:
             selected["dim_date"] = scores.get(date_table.name, 0.0)
             budget -= 1
 
+    # Named-column rescue, before the score-based ride-along below, because a question
+    # that says "industry" outright is a stronger signal than a table that merely scores
+    # near the join floor.
+    if budget:
+        for partner in _column_partners(question, catalog, selected, scores, budget):
+            selected[partner] = scores.get(partner, 0.0)
+            budget -= 1
+
     if budget and selected:
         best, worst = max(scores.values()), min(scores.values())
         floor = worst + (best - worst) * _JOIN_SCORE_FRACTION
@@ -412,7 +427,18 @@ def retrieve_tables(question: str, k: int = 3) -> list[TableSpec]:
 
     order = sorted(selected.items(), key=lambda item: (-item[1], item[0]))
     resolved = [catalog.get(name) for name, _ in order]
-    return [table for table in resolved if table is not None]
+    tables = [table for table in resolved if table is not None]
+    _LAST_SCORES.update({table.name: selected[table.name] for table in tables})
+    return tables
+
+
+def last_retrieval_scores() -> dict[str, float]:
+    """Similarity scores from the most recent `retrieve_tables` call, highest first.
+
+    Display only. Read it straight after the retrieval whose scores you want; nothing
+    keys it to a question, so an interleaved call from another thread overwrites it.
+    """
+    return dict(sorted(_LAST_SCORES.items(), key=lambda item: (-item[1], item[0])))
 
 
 def _vector_scores(question: str, limit: int) -> dict[str, float]:
@@ -462,6 +488,70 @@ def _keyword_scores(question: str, catalog: Catalog, limit: int) -> dict[str, fl
 
     ranked = sorted(scores.items(), key=lambda item: (-item[1], item[0]))[:limit]
     return dict(ranked)
+
+
+def _column_partners(
+    question: str,
+    catalog: Catalog,
+    selected: dict[str, float],
+    scores: dict[str, float],
+    budget: int,
+) -> list[str]:
+    """Join partners carrying a column the question names that nothing selected has.
+
+    Vector similarity scores a whole table document, so a question turning on one
+    attribute of a large dimension loses that dimension to whatever is topically closer.
+    "What is the average invoice amount by industry?" scored dim_customer at 0.50 against
+    a 0.57 join floor, and the only tables carrying `industry` were left out of the
+    prompt entirely - at which point the model reaches for a table it was never shown and
+    joins it on a key nobody documented.
+
+    The question naming the column is the signal, and it is a firm one: a term that
+    matches a column name or one of its synonyms and appears nowhere in the selected
+    tables means the prompt is missing the column the answer groups by. Partners only,
+    so a rescued table is always reachable from something already selected.
+    """
+    wanted = _terms(question)
+    if not wanted:
+        return []
+
+    covered: set[str] = set()
+    candidates: list[str] = []
+    for name in selected:
+        spec = catalog.get(name)
+        if spec is not None:
+            covered |= _named_columns(spec, wanted)
+            candidates.extend(_join_partners(spec, catalog))
+
+    gains: dict[str, int] = {}
+    for name in candidates:
+        spec = catalog.get(name)
+        if spec is None or name in selected or name in gains:
+            continue
+        gained = _named_columns(spec, wanted) - covered
+        if gained:
+            gains[name] = len(gained)
+
+    # Most terms recovered first, then similarity as the tie-break: two dimensions can
+    # both carry `industry`, and the closer one is the better guess at which was meant.
+    ranked = sorted(gains.items(), key=lambda item: (-item[1], -scores.get(item[0], 0.0), item[0]))
+    return [name for name, _ in ranked[:budget]]
+
+
+def _named_columns(table: TableSpec, wanted: set[str]) -> set[str]:
+    """Question terms that name a column on this table, by column name or by synonym.
+
+    Underscores are split, so `plan_tier` is named by a question saying "plan tier". The
+    match is on the whole label rather than any one of its words: "customer" alone must
+    not count as naming `customer_since`, or every table would claim every term.
+    """
+    named: set[str] = set()
+    for column in table.columns:
+        for label in (column.name, *column.synonyms):
+            terms = _terms(label.replace("_", " "))
+            if terms and terms <= wanted:
+                named |= terms
+    return named
 
 
 def _join_partners(table: TableSpec, catalog: Catalog) -> list[str]:

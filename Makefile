@@ -42,7 +42,8 @@ index:  ## Build catalog and doc vector indexes
 	$(BIN)/python -m engine.rag
 
 ask:  ## Ask a single question via CLI: make ask Q="..."
-	@echo "TODO: implemented in T18"
+	@test -n "$(Q)" || { echo 'usage: make ask Q="your question"'; exit 2; }
+	$(BIN)/python scripts/ask.py "$(Q)" $(ASK_FLAGS)
 
 eval:  ## Run the golden set into evals/scoreboard.md
 	@echo "TODO: implemented in T26"
