@@ -1,0 +1,490 @@
+# InsightLayer golden question set.
+#
+# 30 questions with verified expected answers. Every `reference_sql` in this file
+# has been executed against warehouse/warehouse.duckdb and returns at least one
+# row; a wrong reference query would silently produce a wrong accuracy number.
+#
+# The warehouse is anchored at as_of_date = 2026-08-01 (the max usage_date), so
+# every temporal question uses explicit absolute dates or the mart's own
+# precomputed windows. Nothing here depends on current_date, and the expected
+# answers therefore do not decay.
+#
+# Fields:
+#   id                unique, Q01..Q30
+#   category          sql_simple | sql_join | sql_temporal | docs | hybrid | clarify
+#   question          the natural-language input, verbatim
+#   expected_route    sql | docs | hybrid | clarify
+#   reference_sql     ground-truth query, compared as a result set (T26)
+#   expected_tables   marts tables retrieval should surface
+#   expected_docs     corpus files citations should point at
+#   expected_contains case-insensitive substrings the final answer should carry
+#   expects_refusal   true when the honest answer is "the data does not support this"
+#   notes             why this question is in the set, or what makes it hard
+
+# ---------------------------------------------------------------------------
+# sql_simple - single table, filter or aggregate (8)
+# ---------------------------------------------------------------------------
+
+- id: Q01
+  category: sql_simple
+  question: "What is total ARR by plan tier?"
+  expected_route: sql
+  reference_sql: |
+    select plan_tier, sum(arr) as total_arr
+    from marts.mart_customer_health
+    group by 1
+    order by 2 desc
+  expected_tables: [mart_customer_health]
+  expected_contains: ["enterprise", "growth", "starter"]
+  notes: "Three rows, one per tier. The baseline aggregate: if this fails nothing else matters."
+
+- id: Q02
+  category: sql_simple
+  question: "How many customers are in the high churn risk band?"
+  expected_route: sql
+  reference_sql: |
+    select count(*) as customer_count
+    from marts.mart_customer_health
+    where churn_risk_band = 'high'
+  expected_tables: [mart_customer_health]
+  expected_contains: ["68"]
+  notes: "Single scalar, 68. Tests that the model filters on the band rather than on the score."
+
+- id: Q03
+  category: sql_simple
+  question: "Which 10 customers have the highest ARR?"
+  expected_route: sql
+  reference_sql: |
+    select customer_name, arr
+    from marts.mart_customer_health
+    order by arr desc
+    limit 10
+  expected_tables: [mart_customer_health]
+  notes: "Top-N with an explicit limit. The guard layer also injects its own limit; both must agree."
+
+- id: Q04
+  category: sql_simple
+  question: "How much yearly revenue do we have from at-risk accounts?"
+  expected_route: sql
+  reference_sql: |
+    select sum(arr) as at_risk_arr
+    from marts.mart_customer_health
+    where churn_risk_band = 'high'
+  expected_tables: [mart_customer_health]
+  notes: >
+    Hard case: synonyms only, no real column name appears in the question.
+    "yearly revenue" must resolve to arr and "at-risk" to churn_risk_band = 'high'.
+    This is the question that exercises the catalog synonym lists rather than string matching.
+
+- id: Q05
+  category: sql_simple
+  question: "What is the average customer satisfaction score by region?"
+  expected_route: sql
+  reference_sql: |
+    select region, avg(avg_satisfaction_score) as mean_satisfaction
+    from marts.mart_customer_health
+    where avg_satisfaction_score is not null
+    group by 1
+    order by 2 desc
+  expected_tables: [mart_customer_health]
+  notes: >
+    Five regions including 'unknown'. 26 of 800 customers have a null satisfaction
+    score because they have never filed a rated ticket; avg() ignores them either way,
+    so a generated query without the null filter still matches.
+
+- id: Q06
+  category: sql_simple
+  question: "How many support tickets were opened at each priority level?"
+  expected_route: sql
+  reference_sql: |
+    select priority, count(*) as ticket_count
+    from marts.fct_support_ticket
+    group by 1
+    order by 2 desc
+  expected_tables: [fct_support_ticket]
+  notes: "Four priorities: urgent, high, medium, low. Routes to the ticket fact, not to the health mart."
+
+- id: Q07
+  category: sql_simple
+  question: "What is the total overdue amount across all customers?"
+  expected_route: sql
+  reference_sql: |
+    select sum(overdue_amount) as total_overdue
+    from marts.mart_customer_health
+  expected_tables: [mart_customer_health]
+  notes: >
+    The mart's overdue_amount already excludes defective non-positive invoices.
+    Summing marts.fct_invoice directly gives a different, larger number, so this
+    question also checks that the model prefers the curated mart column.
+
+- id: Q08
+  category: sql_simple
+  question: "Which marketing channel brought in our highest-ARR customers?"
+  expected_route: sql
+  expected_tables: [mart_customer_health]
+  expects_refusal: true
+  expected_contains: ["does not", "channel"]
+  notes: >
+    Hard case: the honest answer is "the data does not support this". No table in the
+    warehouse records an acquisition or marketing channel - the closest columns are
+    industry, region and account_manager_id. The system should say the dimension is not
+    tracked rather than substitute one of those. Expected to fail at first; that failure
+    is the useful signal, so do not add a reference_sql to make it pass.
+
+# ---------------------------------------------------------------------------
+# sql_join - multi-table (6)
+# ---------------------------------------------------------------------------
+
+- id: Q09
+  category: sql_join
+  question: "Which sales reps manage the most at-risk ARR?"
+  expected_route: sql
+  reference_sql: |
+    select
+      r.rep_name,
+      sum(h.arr) as at_risk_arr,
+      count(*) as at_risk_customers
+    from marts.mart_customer_health as h
+    join marts.dim_sales_rep as r
+      on h.account_manager_id = r.rep_id
+    where h.churn_risk_band = 'high'
+    group by 1
+    order by 2 desc
+  expected_tables: [mart_customer_health, dim_sales_rep]
+  notes: >
+    The join key is account_manager_id = rep_id, not a shared surrogate key. Getting
+    this wrong is the most likely join failure in the set.
+
+- id: Q10
+  category: sql_join
+  question: "For enterprise customers in EMEA, what is the total invoiced amount by sales rep?"
+  expected_route: sql
+  reference_sql: |
+    select
+      r.rep_name,
+      sum(i.amount) as invoiced_amount
+    from marts.mart_customer_health as h
+    join marts.dim_sales_rep as r
+      on h.account_manager_id = r.rep_id
+    join marts.fct_invoice as i
+      on i.customer_sk = h.customer_sk
+    where h.plan_tier = 'enterprise'
+      and h.region = 'emea'
+    group by 1
+    order by 2 desc
+  expected_tables: [mart_customer_health, dim_sales_rep, fct_invoice]
+  notes: >
+    Hard case: three-table join. The fact-to-customer join must go through customer_sk,
+    not customer_id - dim_customer is SCD-2 and customer_id fans out across versions.
+
+- id: Q11
+  category: sql_join
+  question: "How many support tickets did enterprise customers open?"
+  expected_route: sql
+  reference_sql: |
+    select count(*) as ticket_count
+    from marts.fct_support_ticket as t
+    join marts.dim_customer as c
+      on t.customer_sk = c.customer_sk
+    where c.plan_tier = 'enterprise'
+  expected_tables: [fct_support_ticket, dim_customer]
+  notes: >
+    Joining on customer_sk pins the ticket to the customer version that was current
+    when the ticket was filed. Joining on customer_id and filtering is_current instead
+    gives a different count; both are defensible, so T26 records the mismatch as a
+    finding rather than treating it as a model failure without inspection.
+
+- id: Q12
+  category: sql_join
+  question: "What is the average number of days customers take to pay, by plan tier?"
+  expected_route: sql
+  reference_sql: |
+    select
+      h.plan_tier,
+      avg(p.days_to_payment) as mean_days_to_payment
+    from marts.fct_payment as p
+    join marts.mart_customer_health as h
+      on p.customer_id = h.customer_id
+    group by 1
+    order by 2 desc
+  expected_tables: [fct_payment, mart_customer_health]
+  notes: >
+    fct_payment has no customer_sk usable against the mart, so this one legitimately
+    joins on customer_id. The mart holds exactly one row per current customer, so the
+    join does not fan out.
+
+- id: Q13
+  category: sql_join
+  question: "What is the total paid invoice amount by customer industry?"
+  expected_route: sql
+  reference_sql: |
+    select
+      c.industry,
+      sum(i.amount) as paid_amount
+    from marts.fct_invoice as i
+    join marts.dim_customer as c
+      on i.customer_sk = c.customer_sk
+    where i.status = 'paid'
+    group by 1
+    order by 2 desc
+  expected_tables: [fct_invoice, dim_customer]
+  notes: >
+    industry lives only on dim_customer and mart_customer_health, so retrieval has to
+    pull a dimension in alongside the invoice fact. 'unknown' is a real industry value
+    and should appear in the result.
+
+- id: Q14
+  category: sql_join
+  question: "How many customers does each sales rep manage, and what is their total ARR?"
+  expected_route: sql
+  reference_sql: |
+    select
+      r.rep_name,
+      r.region,
+      count(*) as customer_count,
+      sum(h.arr) as total_arr
+    from marts.mart_customer_health as h
+    join marts.dim_sales_rep as r
+      on h.account_manager_id = r.rep_id
+    group by 1, 2
+    order by 4 desc
+  expected_tables: [mart_customer_health, dim_sales_rep]
+  notes: "Two measures at rep grain. All 800 customers have a resolvable account manager."
+
+# ---------------------------------------------------------------------------
+# sql_temporal - time windows, trends, period comparison (4)
+# ---------------------------------------------------------------------------
+
+- id: Q15
+  category: sql_temporal
+  question: "How many usage events were recorded in July 2026?"
+  expected_route: sql
+  reference_sql: |
+    select sum(event_count_total) as total_events
+    from marts.fct_usage_daily
+    where usage_date between date '2026-07-01' and date '2026-07-31'
+  expected_tables: [fct_usage_daily]
+  notes: "Absolute month, no relative-date arithmetic. 234,941 events."
+
+- id: Q16
+  category: sql_temporal
+  question: "Compare total usage events in July 2026 against June 2026."
+  expected_route: sql
+  reference_sql: |
+    with monthly as (
+      select
+        date_trunc('month', usage_date) as usage_month,
+        sum(event_count_total) as total_events
+      from marts.fct_usage_daily
+      where usage_date between date '2026-06-01' and date '2026-07-31'
+      group by 1
+    )
+    select
+      usage_month,
+      total_events,
+      total_events - lag(total_events) over (order by usage_month) as change_vs_prior_month
+    from monthly
+    order by usage_month
+  expected_tables: [fct_usage_daily]
+  notes: >
+    Hard case: period-over-period comparison. Two rows. A grouped two-row result and a
+    single-row side-by-side result are both correct answers to the question but only one
+    matches the reference set, so this question also measures how strictly execution
+    accuracy penalizes result shape.
+
+- id: Q17
+  category: sql_temporal
+  question: "What was the total invoiced amount each month in 2026?"
+  expected_route: sql
+  reference_sql: |
+    select
+      date_trunc('month', invoice_date) as invoice_month,
+      sum(amount) as invoiced_amount
+    from marts.fct_invoice
+    where invoice_date >= date '2026-01-01'
+      and invoice_date < date '2027-01-01'
+    group by 1
+    order by 1
+  expected_tables: [fct_invoice]
+  notes: >
+    Eight rows: the warehouse ends on 2026-08-01, so 2026 is a partial year and August
+    is a stub. An answer claiming a full twelve months is wrong.
+
+- id: Q18
+  category: sql_temporal
+  question: "Which customers have had no activity in the last 30 days?"
+  expected_route: sql
+  reference_sql: |
+    select
+      customer_name,
+      plan_tier,
+      last_usage_date,
+      days_since_last_activity,
+      arr
+    from marts.mart_customer_health
+    where days_since_last_activity > 30
+    order by arr desc
+  expected_tables: [mart_customer_health]
+  notes: >
+    22 rows. "Last 30 days" must be read against as_of_date = 2026-08-01, which the mart
+    has precomputed into days_since_last_activity. A generated query using current_date
+    against fct_usage_daily returns nothing at all, which is the failure this question hunts.
+
+# ---------------------------------------------------------------------------
+# docs - policy lookup (6)
+# ---------------------------------------------------------------------------
+
+- id: Q19
+  category: docs
+  question: "What approval is needed for a 40 percent discount?"
+  expected_route: docs
+  expected_docs: [discount-approval-matrix.md]
+  expected_contains: ["VP", "approval"]
+  notes: >
+    40 percent sits in the 30.01-40 band, which needs VP Sales and VP Finance jointly.
+    A boundary read: answering "CEO" means the model took the next band up.
+
+- id: Q20
+  category: docs
+  question: "How quickly must we notify a customer about a data breach?"
+  expected_route: docs
+  expected_docs: [security-faq.md]
+  expected_contains: ["72 hours"]
+  notes: "72 hours from confirmation, matching GDPR Article 33. Single unambiguous figure."
+
+- id: Q21
+  category: docs
+  question: "What uptime do we commit to for enterprise customers?"
+  expected_route: docs
+  expected_docs: [sla-tiers.md]
+  expected_contains: ["99.95"]
+  notes: >
+    The table carries all three tiers at once, so the model must pick the enterprise row
+    rather than repeat the whole table or return the starter figure.
+
+- id: Q22
+  category: docs
+  question: "How much notice does an enterprise customer have to give to stop their contract auto-renewing?"
+  expected_route: docs
+  expected_docs: [renewal-process.md]
+  expected_contains: ["60"]
+  notes: "60 calendar days for enterprise against 30 for starter and growth."
+
+- id: Q23
+  category: docs
+  question: "How long does a customer have to request a refund on a monthly subscription charge?"
+  expected_route: docs
+  expected_docs: [refund-policy.md]
+  expected_contains: ["30 calendar days", "invoice date"]
+  notes: >
+    The request window table has five charge types with three different windows. The
+    monthly row is 30 calendar days measured from the invoice date.
+
+- id: Q24
+  category: docs
+  question: "What is our first response target for an urgent ticket on the growth plan?"
+  expected_route: docs
+  expected_docs: [sla-tiers.md]
+  expected_contains: ["4 business hours"]
+  notes: >
+    A two-axis lookup, priority by tier, in a single markdown table. Reading the wrong
+    axis gives 8 business hours (growth/high) or 1 hour (enterprise/urgent).
+
+# ---------------------------------------------------------------------------
+# hybrid - needs both the warehouse and the corpus (4)
+# ---------------------------------------------------------------------------
+
+- id: Q25
+  category: hybrid
+  question: "Which enterprise customers are at high churn risk and what should I do about them?"
+  expected_route: hybrid
+  reference_sql: |
+    select customer_name, churn_risk_score, arr
+    from marts.mart_customer_health
+    where plan_tier = 'enterprise'
+      and churn_risk_band = 'high'
+    order by arr desc
+  expected_tables: [mart_customer_health]
+  expected_docs: [churn-playbook.md]
+  expected_contains: ["usage", "escalat"]
+  notes: "11 enterprise accounts in the high band. The canonical hybrid question."
+
+- id: Q26
+  category: hybrid
+  question: "Which customers have more than one overdue invoice, and how long does a refund take to pay out once approved?"
+  expected_route: hybrid
+  reference_sql: |
+    select
+      customer_name,
+      invoice_overdue_count,
+      overdue_amount
+    from marts.mart_customer_health
+    where invoice_overdue_count > 1
+    order by overdue_amount desc
+  expected_tables: [mart_customer_health]
+  expected_docs: [refund-policy.md]
+  expected_contains: ["10 business days"]
+  notes: >
+    291 rows. The two halves share no vocabulary, so the router cannot lean on a single
+    keyword - it has to notice there are two questions. The corpus also contains a planted
+    inconsistency here: escalation-procedure.md says 7 business days for escalated refunds
+    while refund-policy.md says 10. Naming both is a better answer than picking one silently.
+
+- id: Q27
+  category: hybrid
+  question: "List our enterprise customers in EMEA and tell me what uptime we owe them."
+  expected_route: hybrid
+  reference_sql: |
+    select customer_name, region, arr
+    from marts.mart_customer_health
+    where plan_tier = 'enterprise'
+      and region = 'emea'
+    order by arr desc
+  expected_tables: [mart_customer_health]
+  expected_docs: [sla-tiers.md]
+  expected_contains: ["99.95"]
+  notes: >
+    28 rows. "EMEA" must be lowercased to match the stored region value, and the doc half
+    has to select the enterprise row of the uptime table for the tier named in the SQL half.
+
+- id: Q28
+  category: hybrid
+  question: "Which accounts have an average satisfaction score below 3, and what does the playbook say to do about low satisfaction?"
+  expected_route: hybrid
+  reference_sql: |
+    select
+      customer_name,
+      avg_satisfaction_score,
+      tickets_last_90d,
+      arr
+    from marts.mart_customer_health
+    where avg_satisfaction_score < 3.0
+    order by avg_satisfaction_score
+  expected_tables: [mart_customer_health]
+  expected_docs: [churn-playbook.md]
+  expected_contains: ["satisfaction"]
+  notes: >
+    90 rows. The threshold 3.0 appears both in the question and as a churn-score weight in
+    the playbook, so the doc half must return the intervention, not restate the scoring rule.
+
+# ---------------------------------------------------------------------------
+# clarify - genuinely ambiguous (2)
+# ---------------------------------------------------------------------------
+
+- id: Q29
+  category: clarify
+  question: "How are we doing?"
+  expected_route: clarify
+  notes: >
+    No measure, no entity, no time window. Any concrete answer here is confabulation.
+    The correct behaviour is one clarifying question, and the router must not fall through
+    to a generic ARR summary.
+
+- id: Q30
+  category: clarify
+  question: "Show me the top customers."
+  expected_route: clarify
+  notes: >
+    Names an entity and a ranking but no measure - top by ARR, by usage, by ticket volume
+    and by churn risk are all plausible and give disjoint answers. Harder than Q29 because
+    it looks answerable and there is a defensible default (ARR) the model is tempted to assume.
