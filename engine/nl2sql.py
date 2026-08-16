@@ -75,8 +75,10 @@ _COLUMN_ERROR_RE = re.compile(
 # the top of a ranking and the shape of the rest without paying for the whole table.
 _EXPLAIN_ROWS = 20
 
-# A figure as written in prose: 22,068,183 / 34.5 / 1000.
-_NUMBER_RE = re.compile(r"\d[\d,]*(?:\.\d+)?")
+# A figure as written in prose: 22,068,183 / 34.5 / 1000. The inner group ends on a
+# digit so a sentence comma after the number is not swallowed into it, which otherwise
+# reports "10," as an unsupported figure and reads as a bug in the checker.
+_NUMBER_RE = re.compile(r"\d(?:[\d,]*\d)?(?:\.\d+)?")
 
 # Words a caveat must share with the question or the result columns to be worth showing.
 # One is enough because only the best-scoring caveat per table is ever a candidate;
