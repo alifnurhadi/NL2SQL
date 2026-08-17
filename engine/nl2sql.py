@@ -22,6 +22,7 @@ import duckdb
 from engine import llm
 from engine.catalog import (
     caveats_for,
+    last_retrieval_reasons,
     last_retrieval_scores,
     render_for_prompt,
     retrieve_tables,
@@ -225,6 +226,7 @@ def answer_sql(question: str, max_attempts: int = 3) -> SQLAnswer:
         "nl2sql.retrieved",
         tables=[table.name for table in tables],
         scores=last_retrieval_scores(),
+        reasons=last_retrieval_reasons(),
         elapsed_ms=_since(started),
     )
     if not tables:

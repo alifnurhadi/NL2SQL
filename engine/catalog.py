@@ -119,6 +119,16 @@ _EXTRAS: dict[Path, tuple[list[str], dict[str, list[str]], str]] = {}
 # and the UI can only say so if the score reaches them.
 _LAST_SCORES: dict[str, float] = {}
 
+# Which of the four selection paths put each table in the prompt, for display only.
+# A score alone does not explain why dim_date is present on a 0.48 match: the UI needs
+# to say "temporal keyword rule", not leave a reviewer guessing that similarity picked it.
+_LAST_REASONS: dict[str, str] = {}
+
+_REASON_SIMILARITY = "top similarity match"
+_REASON_TEMPORAL = "temporal keyword rule (dim_date is always pulled in for a period question)"
+_REASON_COLUMN = "named-column rescue (the question names one of its columns)"
+_REASON_JOIN = "join partner above the score floor"
+
 
 def load_catalog(path: str | None = None) -> Catalog:
     """Parse the semantic catalog into typed objects, caching by path.
@@ -375,6 +385,7 @@ def retrieve_tables(question: str, k: int = 3) -> list[TableSpec]:
     """
     catalog = load_catalog()
     _LAST_SCORES.clear()
+    _LAST_REASONS.clear()
     if not catalog.tables:
         return []
 
@@ -386,6 +397,7 @@ def retrieve_tables(question: str, k: int = 3) -> list[TableSpec]:
 
     ranked = sorted(scores.items(), key=lambda item: (-item[1], item[0]))
     selected = dict(ranked[:k])
+    reasons = dict.fromkeys(selected, _REASON_SIMILARITY)
     budget = _MAX_EXTRA_TABLES
 
     # Always-include rule, as a keyword check rather than a vector match. dim_date is a
@@ -398,6 +410,7 @@ def retrieve_tables(question: str, k: int = 3) -> list[TableSpec]:
         date_table = catalog.get("dim_date")
         if date_table is not None:
             selected["dim_date"] = scores.get(date_table.name, 0.0)
+            reasons["dim_date"] = _REASON_TEMPORAL
             budget -= 1
 
     # Named-column rescue, before the score-based ride-along below, because a question
@@ -406,6 +419,7 @@ def retrieve_tables(question: str, k: int = 3) -> list[TableSpec]:
     if budget:
         for partner in _column_partners(question, catalog, selected, scores, budget):
             selected[partner] = scores.get(partner, 0.0)
+            reasons[partner] = _REASON_COLUMN
             budget -= 1
 
     if budget and selected:
@@ -424,11 +438,13 @@ def retrieve_tables(question: str, k: int = 3) -> list[TableSpec]:
             :budget
         ]:
             selected[partner] = score
+            reasons[partner] = _REASON_JOIN
 
     order = sorted(selected.items(), key=lambda item: (-item[1], item[0]))
     resolved = [catalog.get(name) for name, _ in order]
     tables = [table for table in resolved if table is not None]
     _LAST_SCORES.update({table.name: selected[table.name] for table in tables})
+    _LAST_REASONS.update({table.name: reasons[table.name] for table in tables})
     return tables
 
 
@@ -439,6 +455,14 @@ def last_retrieval_scores() -> dict[str, float]:
     keys it to a question, so an interleaved call from another thread overwrites it.
     """
     return dict(sorted(_LAST_SCORES.items(), key=lambda item: (-item[1], item[0])))
+
+
+def last_retrieval_reasons() -> dict[str, str]:
+    """Why each table from the most recent `retrieve_tables` call was selected.
+
+    Same display-only contract as `last_retrieval_scores`, and keyed the same way.
+    """
+    return dict(_LAST_REASONS)
 
 
 def _vector_scores(question: str, limit: int) -> dict[str, float]:

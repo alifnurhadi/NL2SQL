@@ -379,3 +379,35 @@ def test_vector_scores_return_empty_when_the_index_is_missing(monkeypatch, tmp_p
         ),
     )
     assert catalog_module._vector_scores("anything", 5) == {}
+
+
+# --- why each table was selected --------------------------------------------
+
+
+def test_reasons_name_the_rule_that_selected_each_table(stub_scores):
+    """The UI shows these verbatim, so a rule-selected table must not read as a match."""
+    stub_scores({"fct_invoice": 0.70, "fct_payment": 0.52, "dim_product": 0.50, "dim_date": 0.48})
+    names = [table.name for table in retrieve_tables("invoiced amount by month", k=1)]
+    reasons = catalog_module.last_retrieval_reasons()
+
+    assert set(reasons) == set(names)
+    assert reasons["fct_invoice"] == catalog_module._REASON_SIMILARITY
+    assert reasons["dim_date"] == catalog_module._REASON_TEMPORAL
+
+
+def test_a_named_column_rescue_is_reported_as_one(stub_scores):
+    """`industry` lives on dim_customer alone; the note has to say that is why it is here."""
+    stub_scores({"fct_invoice": 0.70, "dim_customer": 0.44, "dim_product": 0.43})
+    retrieve_tables("total invoiced amount by customer industry", k=1)
+    reasons = catalog_module.last_retrieval_reasons()
+
+    assert reasons.get("dim_customer") == catalog_module._REASON_COLUMN
+
+
+def test_reasons_are_cleared_between_questions(stub_scores):
+    stub_scores({"fct_invoice": 0.70, "dim_date": 0.48})
+    retrieve_tables("invoiced amount by month", k=1)
+    stub_scores({"mart_customer_health": 0.72})
+    retrieve_tables("which customers are at high churn risk", k=1)
+
+    assert set(catalog_module.last_retrieval_reasons()) == {"mart_customer_health"}
