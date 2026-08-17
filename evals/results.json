@@ -1,11 +1,11 @@
 {
   "run": {
-    "finished_at": "2026-08-16T23:45:46+00:00",
+    "finished_at": "2026-08-17T05:24:56+00:00",
     "questions": 30,
     "repeat": 1,
     "total_runs": 30,
     "concurrency": 4,
-    "wall_s": 2410.8,
+    "wall_s": 6960.7,
     "provider": "ollama",
     "chat_model": "llama3",
     "embed_model": "nomic-embed-text",
@@ -13,29 +13,30 @@
     "filters": {
       "only": null,
       "ids": null
-    }
+    },
+    "rescored_from": null
   },
   "metrics": {
     "questions": 30,
     "runs": 30,
-    "pass_rate": 0.4,
-    "execution_accuracy": 0.2857,
+    "pass_rate": 0.3667,
+    "execution_accuracy": 0.2381,
     "execution_denominator": 21,
     "route_accuracy": 0.9333,
     "table_retrieval_recall": 0.9773,
-    "citation_precision": 1.0,
+    "citation_precision": 0.9167,
     "citations_emitted": 12,
     "grounded_doc_questions": 1.0,
-    "answer_keyword_coverage": 0.7308,
-    "repair_rate": 0.3043,
+    "answer_keyword_coverage": 0.6923,
+    "repair_rate": 0.6087,
     "repair_denominator": 23,
-    "latency_p50_ms": 300392,
-    "latency_p95_ms": 570762,
-    "latency_mean_ms": 313728,
+    "latency_p50_ms": 656753,
+    "latency_p95_ms": 1750675,
+    "latency_mean_ms": 894952,
     "match_types": {
-      "exact": 6,
+      "exact": 5,
       "subset": 0,
-      "wrong": 12,
+      "wrong": 13,
       "error": 3
     }
   },
@@ -43,62 +44,62 @@
     {
       "stage": "route",
       "calls": 30,
-      "p50_ms": 42968,
-      "p95_ms": 147687
+      "p50_ms": 166380,
+      "p95_ms": 386753
     },
     {
       "stage": "retrieve_tables",
       "calls": 23,
-      "p50_ms": 129,
-      "p95_ms": 620
+      "p50_ms": 42,
+      "p95_ms": 201
     },
     {
       "stage": "generate_sql",
       "calls": 23,
-      "p50_ms": 146102,
-      "p95_ms": 444728
+      "p50_ms": 542101,
+      "p95_ms": 1213335
     },
     {
       "stage": "validate_sql",
       "calls": 23,
-      "p50_ms": 16,
-      "p95_ms": 83
+      "p50_ms": 38,
+      "p95_ms": 208
     },
     {
       "stage": "execute_sql",
-      "calls": 20,
-      "p50_ms": 5,
-      "p95_ms": 20
+      "calls": 19,
+      "p50_ms": 18,
+      "p95_ms": 53
     },
     {
       "stage": "repair",
-      "calls": 7,
+      "calls": 14,
       "p50_ms": 0,
       "p95_ms": 0
     },
     {
       "stage": "explain",
-      "calls": 20,
-      "p50_ms": 87009,
-      "p95_ms": 200699
+      "calls": 19,
+      "p50_ms": 224397,
+      "p95_ms": 415105
     },
     {
       "stage": "retrieve_chunks",
       "calls": 11,
-      "p50_ms": 114,
-      "p95_ms": 665
+      "p50_ms": 40,
+      "p95_ms": 245
     },
     {
       "stage": "answer_docs",
       "calls": 11,
-      "p50_ms": 82101,
-      "p95_ms": 265255
+      "p50_ms": 211627,
+      "p95_ms": 371864
     },
     {
       "stage": "synthesize",
       "calls": 5,
-      "p50_ms": 120697,
-      "p95_ms": 281360
+      "p50_ms": 251643,
+      "p95_ms": 894921
     },
     {
       "stage": "clarify",
@@ -109,11 +110,11 @@
   ],
   "cost": {
     "provider": "ollama",
-    "provider_calls": 138,
-    "input_tokens_est": 275258,
-    "output_tokens_est": 8542,
-    "tokens_per_question_est": 9460,
-    "cached_embeddings": 9,
+    "provider_calls": 146,
+    "input_tokens_est": 339862,
+    "output_tokens_est": 9437,
+    "tokens_per_question_est": 11643,
+    "cached_embeddings": 38,
     "usd_total_est": null,
     "usd_per_question_est": null
   },
@@ -142,19 +143,19 @@
           "id": "Q01",
           "run": 1,
           "category": "sql_simple",
-          "latency_ms": 297701,
+          "latency_ms": 492777,
           "route": "sql",
           "route_ok": true,
           "stage_ms": {
-            "route": 23437,
-            "retrieve_tables": 152,
-            "generate_sql": 73327,
-            "validate_sql": 56,
+            "route": 62167,
+            "retrieve_tables": 84,
+            "generate_sql": 383043,
+            "validate_sql": 131,
             "execute_sql": 5,
-            "explain": 200699
+            "explain": 47324
           },
           "error": null,
-          "answer": "Low leads at $22,095,221.88, ahead of medium at $7,504,647.96 and high at $2,802,435.84.\n\nNote: Churn risk is a deterministic rules-based score, not a machine learning prediction. Do not describe it as a probability or a likelihood percentage.",
+          "answer": "Low leads at 22,095,221.88, ahead of medium at 7,504,647.96, and high at 2,802,435.84.\n\nNote: Churn risk is a deterministic rules-based score, not a machine learning prediction. Do not describe it as a probability or a likelihood percentage.",
           "retrieved_tables": [
             "dim_customer",
             "mart_customer_health",
@@ -162,7 +163,7 @@
           ],
           "table_recall": 1.0,
           "missing_tables": [],
-          "generated_sql": "SELECT\n  churn_risk_band,\n  SUM(arr) AS total_arr_by_plan_tier\nFROM marts.mart_customer_health\nGROUP BY\n  churn_risk_band\nLIMIT 500",
+          "generated_sql": "SELECT\n  churn_risk_band,\n  SUM(arr) AS total_arr\nFROM mart_customer_health\nGROUP BY\n  churn_risk_band\nLIMIT 500",
           "attempts": 1,
           "repaired": false,
           "generated_row_count": 3,
@@ -216,19 +217,19 @@
           "id": "Q02",
           "run": 1,
           "category": "sql_simple",
-          "latency_ms": 302539,
+          "latency_ms": 457584,
           "route": "sql",
           "route_ok": true,
           "stage_ms": {
-            "route": 33193,
-            "retrieve_tables": 71,
-            "generate_sql": 192044,
-            "validate_sql": 55,
-            "execute_sql": 3,
-            "explain": 77152
+            "route": 41946,
+            "retrieve_tables": 91,
+            "generate_sql": 118108,
+            "validate_sql": 66,
+            "execute_sql": 5,
+            "explain": 297346
           },
           "error": null,
-          "answer": "The high churn risk band leads at 68, ahead of all other bands.\n\nNote: This table holds current customers only. Customers who have fully churned are not here, so it cannot answer questions about historical churn rate.",
+          "answer": "High churn risk band leads at 68, ahead of all other bands.\n\nNote: This table holds current customers only. Customers who have fully churned are not here, so it cannot answer questions about historical churn rate.",
           "retrieved_tables": [
             "mart_customer_health",
             "dim_customer",
@@ -236,7 +237,7 @@
           ],
           "table_recall": 1.0,
           "missing_tables": [],
-          "generated_sql": "SELECT\n  COUNT(*)\nFROM marts.mart_customer_health\nWHERE\n  churn_risk_band = 'high'\nLIMIT 500",
+          "generated_sql": "SELECT\n  COUNT(*) AS customer_count\nFROM marts.mart_customer_health\nWHERE\n  churn_risk_band = 'high'\nLIMIT 500",
           "attempts": 1,
           "repaired": false,
           "generated_row_count": 1,
@@ -273,19 +274,19 @@
           "id": "Q03",
           "run": 1,
           "category": "sql_simple",
-          "latency_ms": 316750,
+          "latency_ms": 480309,
           "route": "sql",
           "route_ok": true,
           "stage_ms": {
-            "route": 38287,
-            "retrieve_tables": 112,
-            "generate_sql": 248091,
+            "route": 48611,
+            "retrieve_tables": 83,
+            "generate_sql": 207135,
             "validate_sql": 51,
-            "execute_sql": 4,
-            "explain": 30182
+            "execute_sql": 6,
+            "explain": 224397
           },
           "error": null,
-          "answer": "The top 10 customers with the highest Annual Recurring Revenue (ARR) are led by C00237 at $698,248.56, ahead of C00043 at $695,740.56. The rest of the top 10 look like this: C00465 at $673,713.84, C00596 at $607,347.84, C00606 at $544,719.12, C00439 at $531,690.00, C00473 at $501,833.52, C00767 at $470,748.60, and C00779 at $459,949.32.\n\nNote: avg_satisfaction_score and avg_ticket_resolution_hours are null for customers who never rated or never had a ticket resolved. Null is not a bad score.",
+          "answer": "Russell Group leads at $741,868, ahead of Martinez-Dudley at $698,248. The rest of the top 10 are: Fuller, Ingram And Moss at $673,714, Morris-Brewer at $607,348, Mcdonald, Lee And Rodriguez at $544,719, Rosales, Mitchell And Hines at $531,690, Kennedy, Johnson And Lucas at $501,834, Ewing-Mendoza at $470,749, Hernandez, Cuevas And Webb at $459,949, and Porter, Schultz And Allen at $455,795.\n\nNote: avg_satisfaction_score and avg_ticket_resolution_hours are null for customers who never rated or never had a ticket resolved. Null is not a bad score.",
           "retrieved_tables": [
             "mart_customer_health",
             "dim_customer",
@@ -294,23 +295,23 @@
           ],
           "table_recall": 1.0,
           "missing_tables": [],
-          "generated_sql": "SELECT\n  customer_id,\n  SUM(arr) AS total_arr\nFROM marts.mart_customer_health\nGROUP BY\n  customer_id\nORDER BY\n  total_arr DESC\nLIMIT 10",
+          "generated_sql": "SELECT\n  customer_name,\n  SUM(arr) AS total_arr\nFROM marts.mart_customer_health\nGROUP BY\n  customer_name\nORDER BY\n  total_arr DESC\nLIMIT 10",
           "attempts": 1,
           "repaired": false,
           "generated_row_count": 10,
           "reference_row_count": 10,
           "match_type": "wrong",
           "generated_labels": [
-            "c00043",
-            "c00237",
-            "c00439",
-            "c00465",
-            "c00473",
-            "c00596",
-            "c00606",
-            "c00765",
-            "c00767",
-            "c00779"
+            "ewing-mendoza",
+            "fuller, ingram and moss",
+            "hernandez, cuevas and webb",
+            "kennedy, johnson and lucas",
+            "martinez-dudley",
+            "mcdonald, lee and rodriguez",
+            "morris-brewer",
+            "porter, schultz and allen",
+            "rosales, mitchell and hines",
+            "russell group"
           ],
           "reference_labels": [
             "ewing-mendoza",
@@ -324,15 +325,15 @@
             "rosales, mitchell and hines",
             "russell group"
           ],
-          "label_overlap": 0.0,
+          "label_overlap": 1.0,
           "citations": [],
           "citation_precision": null,
           "cited_expected_doc": null,
           "keyword_coverage": null,
           "missing_keywords": [],
           "passed": false,
-          "theme": "identifier_projection",
-          "diagnosis": "Selected the key column, not the name: it returned c00043 where the answer reads ewing-mendoza."
+          "theme": "filter_or_value",
+          "diagnosis": "Right shape (10 rows) and matching labels but different numbers: the measure column, a filter or a join multiplied the values."
         }
       ]
     },
@@ -356,19 +357,19 @@
           "id": "Q04",
           "run": 1,
           "category": "sql_simple",
-          "latency_ms": 300392,
+          "latency_ms": 484834,
           "route": "sql",
           "route_ok": true,
           "stage_ms": {
-            "route": 28048,
-            "retrieve_tables": 579,
-            "generate_sql": 130294,
-            "validate_sql": 50,
-            "execute_sql": 3,
-            "explain": 141396
+            "route": 55664,
+            "retrieve_tables": 85,
+            "generate_sql": 295181,
+            "validate_sql": 51,
+            "execute_sql": 4,
+            "explain": 133827
           },
           "error": null,
-          "answer": "At-risk accounts lead with $2,802,435.84 in yearly revenue.\n\nNote: ARR counts only active subscriptions and will not reconcile to invoiced revenue in fct_invoice.",
+          "answer": "At-risk accounts lead at $2,802,435.84, ahead of all other categories.\n\nNote: ARR counts only active subscriptions and will not reconcile to invoiced revenue in fct_invoice.",
           "retrieved_tables": [
             "mart_customer_health",
             "dim_sales_rep",
@@ -414,20 +415,20 @@
           "id": "Q05",
           "run": 1,
           "category": "sql_simple",
-          "latency_ms": 354296,
+          "latency_ms": 787761,
           "route": "sql",
           "route_ok": true,
           "stage_ms": {
-            "route": 39351,
-            "retrieve_tables": 262,
-            "generate_sql": 247970,
-            "validate_sql": 137,
+            "route": 73309,
+            "retrieve_tables": 189,
+            "generate_sql": 542101,
+            "validate_sql": 124,
             "repair": 0,
-            "execute_sql": 3,
-            "explain": 66508
+            "execute_sql": 14,
+            "explain": 171939
           },
           "error": null,
-          "answer": "APAC leads at 3.54, ahead of LATAM at 3.37 and Namer at 3.37. EMEA follows with an average customer satisfaction score of 3.28, while unknown regions have a score of 3.41.\n\nNote: Join a fact to this table on customer_sk, never on customer_id. Every fact already carries the point-in-time customer_sk; joining on customer_id matches all of a customer's historical rows and inflates any average or sum over the fact.\nNote: satisfaction_score is null when unrated, which is not the same as a low score. Never treat null as zero.",
+          "answer": "APAC leads at 3.50, ahead of Namer at 3.36. EMEA follows closely behind at 3.25, while LATAM and unknown regions trail slightly, averaging 3.42 and 3.39 respectively.\n\nNote: Join a fact to this table on customer_sk, never on customer_id. Every fact already carries the point-in-time customer_sk; joining on customer_id matches all of a customer's historical rows and inflates any average or sum over the fact.\nNote: satisfaction_score is null when unrated, which is not the same as a low score. Never treat null as zero.",
           "retrieved_tables": [
             "mart_customer_health",
             "dim_sales_rep",
@@ -436,7 +437,7 @@
           ],
           "table_recall": 1.0,
           "missing_tables": [],
-          "generated_sql": "SELECT\n  AVG(satisfaction_score) AS avg_csat,\n  dim_customer.region\nFROM fct_support_ticket\nJOIN dim_customer\n  ON fct_support_ticket.customer_sk = dim_customer.customer_sk\nGROUP BY\n  dim_customer.region\nLIMIT 500",
+          "generated_sql": "SELECT\n  AVG(satisfaction_score) AS avg_csat,\n  d.region\nFROM marts.fct_support_ticket AS ft\nJOIN marts.dim_customer AS d\n  ON ft.customer_id = d.customer_id\nGROUP BY\n  d.region\nLIMIT 500",
           "attempts": 2,
           "repaired": true,
           "generated_row_count": 5,
@@ -488,16 +489,16 @@
           "id": "Q06",
           "run": 1,
           "category": "sql_simple",
-          "latency_ms": 292745,
+          "latency_ms": 609524,
           "route": "sql",
           "route_ok": true,
           "stage_ms": {
-            "route": 40445,
-            "retrieve_tables": 84,
-            "generate_sql": 102977,
-            "validate_sql": 12,
-            "execute_sql": 2,
-            "explain": 149193
+            "route": 57718,
+            "retrieve_tables": 38,
+            "generate_sql": 214518,
+            "validate_sql": 9,
+            "execute_sql": 7,
+            "explain": 337201
           },
           "error": null,
           "answer": "Medium leads at 1,462, ahead of high at 1,102, with low at 1,116 and urgent at 520.\n\nNote: Ticket volume is not normalised by customer size. Enterprise customers raise more tickets because they are larger, not necessarily because they are less happy.",
@@ -545,19 +546,19 @@
           "id": "Q07",
           "run": 1,
           "category": "sql_simple",
-          "latency_ms": 293747,
+          "latency_ms": 610309,
           "route": "sql",
           "route_ok": true,
           "stage_ms": {
-            "route": 41515,
-            "retrieve_tables": 81,
-            "generate_sql": 146102,
-            "validate_sql": 13,
-            "execute_sql": 2,
-            "explain": 106001
+            "route": 60581,
+            "retrieve_tables": 42,
+            "generate_sql": 319659,
+            "validate_sql": 12,
+            "execute_sql": 10,
+            "explain": 229946
           },
           "error": null,
-          "answer": "The total overdue amount across all customers is $1,495,879.05, with all high-churn-risk-band customers contributing to this total.\n\nNote: avg_satisfaction_score and avg_ticket_resolution_hours are null for customers who never rated or never had a ticket resolved. Null is not a bad score.",
+          "answer": "High-churn-risk customers lead at $1,495,879.05, ahead of other customers.\n\nNote: avg_satisfaction_score and avg_ticket_resolution_hours are null for customers who never rated or never had a ticket resolved. Null is not a bad score.",
           "retrieved_tables": [
             "fct_invoice",
             "mart_customer_health",
@@ -565,7 +566,7 @@
           ],
           "table_recall": 1.0,
           "missing_tables": [],
-          "generated_sql": "SELECT\n  SUM(overdue_amount) AS total_overdue\nFROM marts.mart_customer_health\nWHERE\n  churn_risk_band = 'high'\nLIMIT 500",
+          "generated_sql": "SELECT\n  SUM(overdue_amount)\nFROM marts.mart_customer_health\nWHERE\n  churn_risk_band = 'high'\nLIMIT 500",
           "attempts": 1,
           "repaired": false,
           "generated_row_count": 1,
@@ -608,20 +609,18 @@
           "id": "Q08",
           "run": 1,
           "category": "sql_simple",
-          "latency_ms": 362075,
+          "latency_ms": 940252,
           "route": "sql",
           "route_ok": true,
           "stage_ms": {
-            "route": 31509,
-            "retrieve_tables": 79,
-            "generate_sql": 293945,
-            "validate_sql": 20,
-            "repair": 0,
-            "execute_sql": 5,
-            "explain": 36458
+            "route": 60270,
+            "retrieve_tables": 32,
+            "generate_sql": 879629,
+            "validate_sql": 27,
+            "repair": 0
           },
-          "error": null,
-          "answer": "APAC leads at $9,756,822, ahead of all other regions.\n\nNote: A rep's region is their current territory. A customer in emea may be owned by a rep whose region has since changed, so rep region and customer region can legitimately disagree.\nNote: avg_satisfaction_score and avg_ticket_resolution_hours are null for customers who never rated or never had a ticket resolved. Null is not a bad score.",
+          "error": "Your SQL failed to execute: Catalog Error: Table with name fct_customer_source does not exist!\nDid you mean \"dim_customer\"?\n\nLINE 4: FROM marts.fct_customer_source\n             ^",
+          "answer": "I could not produce a working query for that question in 3 attempts. The last failure is in the error field; rephrasing the question, or naming the measure you want explicitly, usually gets past it.",
           "retrieved_tables": [
             "mart_customer_health",
             "dim_customer",
@@ -630,10 +629,10 @@
           ],
           "table_recall": 1.0,
           "missing_tables": [],
-          "generated_sql": "SELECT\n  dsr.region,\n  SUM(mch.arr) AS total_arr\nFROM marts.mart_customer_health AS mch\nJOIN marts.dim_sales_rep AS dsr\n  ON mch.account_manager_id = dsr.rep_id\nGROUP BY\n  dsr.region\nORDER BY\n  SUM(mch.arr) DESC\nLIMIT 1",
-          "attempts": 2,
+          "generated_sql": null,
+          "attempts": 3,
           "repaired": true,
-          "generated_row_count": 1,
+          "generated_row_count": 0,
           "match_type": null,
           "reference_row_count": null,
           "citations": [],
@@ -671,22 +670,22 @@
           "id": "Q09",
           "run": 1,
           "category": "sql_join",
-          "latency_ms": 570762,
+          "latency_ms": 1733424,
           "route": "hybrid",
           "route_ok": false,
           "stage_ms": {
-            "route": 75816,
-            "retrieve_tables": 620,
-            "generate_sql": 74272,
+            "route": 208030,
+            "retrieve_tables": 206,
+            "generate_sql": 342283,
             "validate_sql": 13,
-            "execute_sql": 5,
-            "explain": 138636,
-            "retrieve_chunks": 665,
-            "answer_docs": 92661,
-            "synthesize": 281360
+            "execute_sql": 35,
+            "explain": 287808,
+            "retrieve_chunks": 204,
+            "answer_docs": 225223,
+            "synthesize": 894921
           },
           "error": null,
-          "answer": "Here is the rewritten answer:\n\nWhich sales reps manage the most at-risk ARR?\n\nMonica Herrera scores 753695.28, driven by a high churn risk band: escalate to a named technical account owner within **5 business days** [churn-playbook.md \u00a7 High support volume].\n\nPatty Perez scores 465455.28, also in the high churn risk band: escalate to a named technical account owner within **5 business days** [churn-playbook.md \u00a7 High support volume].\n\nBrian Ramirez scores 332458.2, with no recent activity: send reactivation outreach within **3 business days**, from the account manager rather than from a marketing address [churn-playbook.md \u00a7 No recent activity].\n\nNoah Rhodes scores 247920.12, in the high churn risk band: escalate to a named technical account owner within **5 business days** [churn-playbook.md \u00a7 High support volume].\n\nMichele Williams scores 215466.0, with no recent activity: send reactivation outreach within **3 business days**, from the account manager rather than from a marketing address [churn-playbook.md \u00a7 No recent activity].\n\nAbigail Shaffer scores 172555.32, in the high churn risk band: escalate to a named technical account owner within **5 business days** [churn-playbook.md \u00a7 High support volume].\n\nJamie Arnold scores 123751.56, with no recent activity: send reactivation outreach within **3 business days**, from the account manager rather than from a marketing address [churn-playbook.md \u00a7 No recent activity].\n\nRyan Munoz scores 80961.36, in the high churn risk band: escalate to a named technical account owner within **5 business days** [churn-playbook.md \u00a7 High support volume].\n\nMargaret Hawkins Dds scores 60660.12, with no recent activity: send reactivation outreach within **3 business days**, from the account manager rather than from a marketing address [churn-playbook.md \u00a7 No recent activity].\n\nCristian Santos scores 50208.72, in the high churn risk band: escalate to a named technical account owner within **5 business days** [churn-playbook.md \u00a7 High support volume].\n\nTommy Walter scores 46513.44, with no recent activity: send reactivation outreach within **3 business days**, from the account manager rather than from a marketing address [churn-playbook.md \u00a7 No recent activity].\n\nEthan Adams scores 43580.04, in the high churn risk band: escalate to a named technical account owner within **5 business days** [churn-playbook.md \u00a7 High support volume].\n\nLisa Jackson scores 41989.32, with no recent activity: send reactivation outreach within **3 business days**, from the account manager rather than from a marketing address [churn-playbook.md \u00a7 No recent activity].\n\nAngie Henderson scores 36891.84, in the high churn risk band: escalate to a named technical account owner within **5 business days** [churn-playbook.md \u00a7 High support volume].\n\nDylan Miller scores 33216.84, with no recent activity: send reactivation outreach within **3 business days**, from the account manager rather than from a marketing address [churn-playbook.md \u00a7 No recent activity].",
+          "answer": "Here is the rewritten answer:\n\nWhich sales reps manage the most at-risk ARR?\n\nMonica Herrera scores 753695.28, driven by sustained usage decline and billing friction: open a save case and bring the finance owner into the first call [churn-playbook.md \u00a7 Save case]. Patty Perez scores 465455.28, with no recent activity: send reactivation outreach within **3 business days**, from the account manager rather than from a marketing address [churn-playbook.md \u00a7 No recent activity].\n\nBrian Ramirez scores 332458.2, with sustained usage decline and billing friction: open a save case and bring the finance owner into the first call [churn-playbook.md \u00a7 Save case]. Noah Rhodes scores 247920.12, driven by no recent activity: send reactivation outreach within **3 business days**, from the account manager rather than from a marketing address [churn-playbook.md \u00a7 No recent activity].\n\nMichele Williams scores 215466.0, with sustained usage decline and billing friction: open a save case and bring the finance owner into the first call [churn-playbook.md \u00a7 Save case]. Abigail Shaffer scores 172555.32, driven by no recent activity: send reactivation outreach within **3 business days**, from the account manager rather than from a marketing address [churn-playbook.md \u00a7 No recent activity].\n\nJamie Arnold scores 123751.56, with sustained usage decline and billing friction: open a save case and bring the finance owner into the first call [churn-playbook.md \u00a7 Save case]. Ryan Munoz scores 80961.36, driven by no recent activity: send reactivation outreach within **3 business days**, from the account manager rather than from a marketing address [churn-playbook.md \u00a7 No recent activity].\n\nMargaret Hawkins Dds scores 60660.12, with sustained usage decline and billing friction: open a save case and bring the finance owner into the first call [churn-playbook.md \u00a7 Save case]. Cristian Santos scores 50208.72, driven by no recent activity: send reactivation outreach within **3 business days**, from the account manager rather than from a marketing address [churn-playbook.md \u00a7 No recent activity].\n\nTommy Walter scores 46513.44, with sustained usage decline and billing friction: open a save case and bring the finance owner into the first call [churn-playbook.md \u00a7 Save case]. Ethan Adams scores 43580.04, driven by no recent activity: send reactivation outreach within **3 business days**, from the account manager rather than from a marketing address [churn-playbook.md \u00a7 No recent activity].\n\nLisa Jackson scores 41989.32, with sustained usage decline and billing friction: open a save case and bring the finance owner into the first call [churn-playbook.md \u00a7 Save case]. Angie Henderson scores 36891.84, driven by no recent activity: send reactivation outreach within **3 business days**, from the account manager rather than from a marketing address [churn-playbook.md \u00a7 No recent activity].\n\nDylan Miller scores 33216.84, with sustained usage decline and billing friction: open a save case and bring the finance owner into the first call [churn-playbook.md \u00a7 Save case].",
           "retrieved_tables": [
             "dim_sales_rep",
             "mart_customer_health",
@@ -694,7 +693,7 @@
           ],
           "table_recall": 1.0,
           "missing_tables": [],
-          "generated_sql": "SELECT\n  dr.rep_name,\n  SUM(mh.arr) AS total_at_risk_arr\nFROM marts.dim_sales_rep AS dr\nJOIN marts.mart_customer_health AS mh\n  ON dr.rep_id = mh.account_manager_id\nWHERE\n  mh.churn_risk_band = 'high'\nGROUP BY\n  dr.rep_name\nORDER BY\n  total_at_risk_arr DESC\nLIMIT 500",
+          "generated_sql": "SELECT\n  rep_name,\n  SUM(arr) AS total_arr\nFROM marts.mart_customer_health\nJOIN marts.dim_sales_rep\n  ON mart_customer_health.account_manager_id = dim_sales_rep.rep_id\nWHERE\n  churn_risk_band = 'high'\nGROUP BY\n  rep_name\nORDER BY\n  total_arr DESC\nLIMIT 500",
           "attempts": 1,
           "repaired": false,
           "generated_row_count": 25,
@@ -758,19 +757,20 @@
           "id": "Q10",
           "run": 1,
           "category": "sql_join",
-          "latency_ms": 294172,
+          "latency_ms": 1750675,
           "route": "sql",
           "route_ok": true,
           "stage_ms": {
-            "route": 76627,
-            "retrieve_tables": 120,
-            "generate_sql": 137632,
-            "validate_sql": 18,
-            "execute_sql": 7,
-            "explain": 79728
+            "route": 212114,
+            "retrieve_tables": 45,
+            "generate_sql": 1213335,
+            "validate_sql": 54,
+            "repair": 0,
+            "execute_sql": 29,
+            "explain": 324748
           },
           "error": null,
-          "answer": "Enterprise customers in EMEA lead at R009 with a total invoiced amount of 667,216.36, ahead of R013 at 195,448.47. The rest of the sales reps have totals ranging from 233,239.54 to 531,064.04.\n\nNote: A rep's region is their current territory. A customer in emea may be owned by a rep whose region has since changed, so rep region and customer region can legitimately disagree.\nNote: amount is in the invoice's own currency and is not converted. Summing across currencies without filtering or converting produces a meaningless number.\nNote: avg_satisfaction_score and avg_ticket_resolution_hours are null for customers who never rated or never had a ticket resolved. Null is not a bad score.",
+          "answer": "Enterprise customers in EMEA lead at R009 with a total invoiced amount of 667,216.36, ahead of R017 at 445,893.46.\n\nNote: amount is in the invoice's own currency and is not converted. Summing across currencies without filtering or converting produces a meaningless number.\nNote: avg_satisfaction_score and avg_ticket_resolution_hours are null for customers who never rated or never had a ticket resolved. Null is not a bad score.",
           "retrieved_tables": [
             "dim_sales_rep",
             "fct_invoice",
@@ -779,9 +779,9 @@
           ],
           "table_recall": 1.0,
           "missing_tables": [],
-          "generated_sql": "SELECT\n  d.rep_id,\n  SUM(f.amount) AS total_invoiced\nFROM marts.mart_customer_health AS c\nJOIN marts.dim_sales_rep AS d\n  ON c.account_manager_id = d.rep_id\nJOIN marts.fct_invoice AS f\n  ON c.customer_id = f.customer_id\nWHERE\n  c.plan_tier = 'enterprise' AND c.region = 'emea'\nGROUP BY\n  d.rep_id\nLIMIT 500",
-          "attempts": 1,
-          "repaired": false,
+          "generated_sql": "SELECT\n  h.account_manager_id,\n  SUM(f.amount) AS total_invoiced\nFROM marts.mart_customer_health AS h\nJOIN marts.fct_invoice AS f\n  ON h.customer_id = f.customer_id\nWHERE\n  h.plan_tier = 'enterprise' AND h.region = 'emea'\nGROUP BY\n  h.account_manager_id\nLIMIT 500",
+          "attempts": 3,
+          "repaired": true,
           "generated_row_count": 15,
           "reference_row_count": 15,
           "match_type": "wrong",
@@ -842,17 +842,17 @@
           "id": "Q11",
           "run": 1,
           "category": "sql_join",
-          "latency_ms": 430039,
+          "latency_ms": 1419816,
           "route": "sql",
           "route_ok": true,
           "stage_ms": {
-            "route": 42968,
-            "retrieve_tables": 138,
-            "generate_sql": 281889,
-            "validate_sql": 13,
+            "route": 227539,
+            "retrieve_tables": 195,
+            "generate_sql": 776861,
+            "validate_sql": 12,
             "repair": 0,
-            "execute_sql": 4,
-            "explain": 104967
+            "execute_sql": 28,
+            "explain": 415105
           },
           "error": null,
           "answer": "Enterprise customers lead at 741, ahead of all other tiers.\n\nNote: customer_id is not unique here. Any count of customers must use count(distinct customer_id) or filter is_current = true, or it will overcount customers who changed tier.\nNote: Ticket volume is not normalised by customer size. Enterprise customers raise more tickets because they are larger, not necessarily because they are less happy.",
@@ -863,7 +863,7 @@
           ],
           "table_recall": 1.0,
           "missing_tables": [],
-          "generated_sql": "SELECT\n  COUNT(*) AS total_tickets\nFROM marts.fct_support_ticket AS ft\nINNER JOIN marts.dim_customer AS dc\n  ON ft.customer_sk = dc.customer_sk\nWHERE\n  dc.plan_tier = 'enterprise'\nLIMIT 500",
+          "generated_sql": "SELECT\n  COUNT(*) AS ticket_count\nFROM marts.fct_support_ticket AS ft\nINNER JOIN marts.dim_customer AS dc\n  ON ft.customer_sk = dc.customer_sk\nWHERE\n  dc.plan_tier = 'enterprise'\nLIMIT 500",
           "attempts": 2,
           "repaired": true,
           "generated_row_count": 1,
@@ -894,26 +894,27 @@
       "expects_refusal": false,
       "reference_sql": "select\n  h.plan_tier,\n  avg(p.days_to_payment) as mean_days_to_payment\nfrom marts.fct_payment as p\njoin marts.mart_customer_health as h\n  on p.customer_id = h.customer_id\ngroup by 1\norder by 2 desc\n",
       "reference_row_count": 3,
-      "passed": true,
+      "passed": false,
       "stable": true,
       "runs": [
         {
           "id": "Q12",
           "run": 1,
           "category": "sql_join",
-          "latency_ms": 401469,
+          "latency_ms": 1578152,
           "route": "sql",
           "route_ok": true,
           "stage_ms": {
-            "route": 147505,
-            "retrieve_tables": 146,
-            "generate_sql": 107691,
-            "validate_sql": 14,
-            "execute_sql": 5,
-            "explain": 146077
+            "route": 352053,
+            "retrieve_tables": 35,
+            "generate_sql": 1160197,
+            "validate_sql": 48,
+            "repair": 0,
+            "execute_sql": 32,
+            "explain": 64354
           },
           "error": null,
-          "answer": "Growth leads at 22.72, ahead of enterprise at 22.35, while starter averages 22.53.\n\nNote: days_to_payment can be negative because the source records some payments dated before their own invoice. Exclude negatives from collection-speed averages.\nNote: avg_satisfaction_score and avg_ticket_resolution_hours are null for customers who never rated or never had a ticket resolved. Null is not a bad score.",
+          "answer": "Nothing matched. It's likely that there is no data available for the specified plan tiers in the mart_customer_health or fct_payment tables.\n\nNote: days_to_payment can be negative because the source records some payments dated before their own invoice. Exclude negatives from collection-speed averages.\nNote: Customers with no usage history have null usage trends, not zero. An average over usage_trend_90d silently excludes them.",
           "retrieved_tables": [
             "dim_customer",
             "fct_invoice",
@@ -923,20 +924,27 @@
           ],
           "table_recall": 1.0,
           "missing_tables": [],
-          "generated_sql": "SELECT\n  AVG(days_to_payment) AS avg_days_to_payment,\n  plan_tier\nFROM marts.fct_payment AS p\nJOIN marts.mart_customer_health AS c\n  ON p.customer_id = c.customer_id\nGROUP BY\n  plan_tier\nLIMIT 500",
-          "attempts": 1,
-          "repaired": false,
-          "generated_row_count": 3,
+          "generated_sql": "SELECT\n  m.plan_tier,\n  AVG(f.days_to_payment) AS avg_days_to_payment\nFROM marts.mart_customer_health AS m\nJOIN marts.fct_payment AS f\n  ON m.customer_sk = f.customer_id\nGROUP BY\n  m.plan_tier\nLIMIT 500",
+          "attempts": 3,
+          "repaired": true,
+          "generated_row_count": 0,
           "reference_row_count": 3,
-          "match_type": "exact",
+          "match_type": "wrong",
+          "generated_labels": [],
+          "reference_labels": [
+            "enterprise",
+            "growth",
+            "starter"
+          ],
+          "label_overlap": 0.0,
           "citations": [],
           "citation_precision": null,
           "cited_expected_doc": null,
           "keyword_coverage": null,
           "missing_keywords": [],
-          "passed": true,
-          "theme": "",
-          "diagnosis": ""
+          "passed": false,
+          "theme": "empty_result",
+          "diagnosis": "Returned nothing where the answer is 3 rows: the filter matched no row at all, which is a different mistake from filtering too tightly."
         }
       ]
     },
@@ -961,17 +969,17 @@
           "id": "Q13",
           "run": 1,
           "category": "sql_join",
-          "latency_ms": 557380,
+          "latency_ms": 1235942,
           "route": "sql",
           "route_ok": true,
           "stage_ms": {
-            "route": 182686,
-            "retrieve_tables": 399,
-            "generate_sql": 374164,
+            "route": 317593,
+            "retrieve_tables": 201,
+            "generate_sql": 917915,
             "validate_sql": 38,
             "repair": 0
           },
-          "error": "Your SQL failed to execute: Binder Error: Referenced table \"mi\" not found!\nCandidate tables: \"fi\", \"mh\"\n\nLINE 12:   mi.industry\n           ^",
+          "error": "Your SQL failed to execute: Catalog Error: Table with name dim_industry does not exist!\nDid you mean \"dim_customer\"?\n\nLINE 9: JOIN marts.dim_industry AS di\n             ^",
           "answer": "I could not produce a working query for that question in 3 attempts. The last failure is in the error field; rephrasing the question, or naming the measure you want explicitly, usually gets past it.",
           "retrieved_tables": [
             "fct_invoice",
@@ -995,7 +1003,7 @@
           "missing_keywords": [],
           "passed": false,
           "theme": "sql_generation",
-          "diagnosis": "No executable query after 3 attempt(s): Your SQL failed to execute: Binder Error: Referenced table \"mi\" not found! Candidate tables: \"fi\", \"mh\" LINE 12: mi.industry ^"
+          "diagnosis": "No executable query after 3 attempt(s): Your SQL failed to execute: Catalog Error: Table with name dim_industry does not exist! Did you mean \"dim_customer\"? LINE 9: JOIN marts.dim_industry AS di ^"
         }
       ]
     },
@@ -1020,17 +1028,17 @@
           "id": "Q14",
           "run": 1,
           "category": "sql_join",
-          "latency_ms": 468738,
+          "latency_ms": 1178645,
           "route": "sql",
           "route_ok": true,
           "stage_ms": {
-            "route": 145733,
-            "retrieve_tables": 129,
-            "generate_sql": 322770,
-            "validate_sql": 20,
-            "repair": 0
+            "route": 166380,
+            "retrieve_tables": 34,
+            "generate_sql": 1012110,
+            "repair": 0,
+            "validate_sql": 38
           },
-          "error": "Your SQL failed to execute: Binder Error: Table \"d\" does not have a column named \"account_manager_id\"\n\nCandidate bindings: : \"rep_id\"\n\nLINE 6:   ON d.account_manager_id = m.account_manager_id\n             ^",
+          "error": "Your SQL failed to execute: Binder Error: Referenced table \"m\" not found!\nCandidate tables: \"c\"\n\nLINE 4:   SUM(m.arr) AS total_arr\n              ^",
           "answer": "I could not produce a working query for that question in 3 attempts. The last failure is in the error field; rephrasing the question, or naming the measure you want explicitly, usually gets past it.",
           "retrieved_tables": [
             "dim_sales_rep",
@@ -1053,7 +1061,7 @@
           "missing_keywords": [],
           "passed": false,
           "theme": "sql_generation",
-          "diagnosis": "No executable query after 3 attempt(s): Your SQL failed to execute: Binder Error: Table \"d\" does not have a column named \"account_manager_id\" Candidate bindings: : \"rep_id\" LINE 6: ON d.account_manag..."
+          "diagnosis": "No executable query after 3 attempt(s): Your SQL failed to execute: Binder Error: Referenced table \"m\" not found! Candidate tables: \"c\" LINE 4: SUM(m.arr) AS total_arr ^"
         }
       ]
     },
@@ -1077,19 +1085,20 @@
           "id": "Q15",
           "run": 1,
           "category": "sql_temporal",
-          "latency_ms": 410444,
+          "latency_ms": 1168885,
           "route": "sql",
           "route_ok": true,
           "stage_ms": {
-            "route": 147687,
-            "retrieve_tables": 113,
-            "generate_sql": 133554,
-            "validate_sql": 16,
-            "execute_sql": 37,
-            "explain": 129007
+            "route": 150366,
+            "retrieve_tables": 33,
+            "generate_sql": 685438,
+            "validate_sql": 31,
+            "repair": 0,
+            "execute_sql": 25,
+            "explain": 332921
           },
           "error": null,
-          "answer": "July 2026 leads at 234,941.\n\nNote: Inactive days are absent, not zero. An average of event_count_total is an average over active days only and overstates engagement. To average over calendar days, divide by the window length instead.",
+          "answer": "July 2026 leads at 234,941.\n\nNote: The spine runs to 2026-12-31, past the end of the data. Joining it to a fact table with a left join from dim_date produces empty future dates.\nNote: Inactive days are absent, not zero. An average of event_count_total is an average over active days only and overstates engagement. To average over calendar days, divide by the window length instead.",
           "retrieved_tables": [
             "dim_date",
             "fct_usage_daily",
@@ -1097,9 +1106,9 @@
           ],
           "table_recall": 1.0,
           "missing_tables": [],
-          "generated_sql": "SELECT\n  SUM(event_count_total) AS total_events\nFROM marts.fct_usage_daily\nWHERE\n  EXTRACT(MONTH FROM usage_date) = 7\n  AND EXTRACT(YEAR FROM usage_date) = (\n    SELECT\n      EXTRACT(YEAR FROM MAX(usage_date))\n    FROM marts.fct_usage_daily\n  )\nLIMIT 500",
-          "attempts": 1,
-          "repaired": false,
+          "generated_sql": "SELECT\n  SUM(event_count_total) AS total_events\nFROM marts.fct_usage_daily\nJOIN marts.dim_date\n  ON marts.fct_usage_daily.usage_date = marts.dim_date.date_day\nWHERE\n  EXTRACT(MONTH FROM date_day) = 7 AND EXTRACT(YEAR FROM date_day) = 2026\nLIMIT 500",
+          "attempts": 2,
+          "repaired": true,
           "generated_row_count": 1,
           "reference_row_count": 1,
           "match_type": "exact",
@@ -1134,19 +1143,20 @@
           "id": "Q16",
           "run": 1,
           "category": "sql_temporal",
-          "latency_ms": 330622,
+          "latency_ms": 1183506,
           "route": "sql",
           "route_ok": true,
           "stage_ms": {
-            "route": 69942,
-            "retrieve_tables": 122,
-            "generate_sql": 173493,
-            "validate_sql": 8,
-            "execute_sql": 20,
-            "explain": 87009
+            "route": 362603,
+            "retrieve_tables": 41,
+            "generate_sql": 750660,
+            "validate_sql": 272,
+            "repair": 0,
+            "execute_sql": 53,
+            "explain": 69658
           },
           "error": null,
-          "answer": "July leads at 234,941, ahead of June at 226,062.\n\nNote: Inactive days are absent, not zero. An average of event_count_total is an average over active days only and overstates engagement. To average over calendar days, divide by the window length instead.",
+          "answer": "July 2026 leads at 234,941, ahead of June 2026 at 226,062.\n\nNote: Inactive days are absent, not zero. An average of event_count_total is an average over active days only and overstates engagement. To average over calendar days, divide by the window length instead.",
           "retrieved_tables": [
             "dim_date",
             "fct_usage_daily",
@@ -1154,13 +1164,16 @@
           ],
           "table_recall": 1.0,
           "missing_tables": [],
-          "generated_sql": "SELECT\n  SUM(event_count_total) AS july_usage,\n  (\n    SELECT\n      SUM(event_count_total)\n    FROM marts.fct_usage_daily\n    WHERE\n      EXTRACT(MONTH FROM usage_date) = 6 AND EXTRACT(YEAR FROM usage_date) = 2026\n  ) AS june_usage\nFROM marts.fct_usage_daily\nWHERE\n  EXTRACT(MONTH FROM usage_date) = 7 AND EXTRACT(YEAR FROM usage_date) = 2026\nLIMIT 500",
-          "attempts": 1,
-          "repaired": false,
-          "generated_row_count": 1,
+          "generated_sql": "SELECT\n  DATE_TRUNC('MONTH', fct_usage_daily.usage_date) AS month,\n  SUM(event_count_total) AS total_usage\nFROM marts.fct_usage_daily\nWHERE\n  DATE_TRUNC('MONTH', fct_usage_daily.usage_date) IN ('2026-07-01', '2026-06-01')\nGROUP BY\n  DATE_TRUNC('MONTH', fct_usage_daily.usage_date)\nORDER BY\n  month\nLIMIT 500",
+          "attempts": 2,
+          "repaired": true,
+          "generated_row_count": 2,
           "reference_row_count": 2,
           "match_type": "wrong",
-          "generated_labels": [],
+          "generated_labels": [
+            "2026-06-01t00:00:00",
+            "2026-07-01t00:00:00"
+          ],
           "reference_labels": [
             "2026-06-01T00:00:00",
             "2026-07-01T00:00:00"
@@ -1172,8 +1185,8 @@
           "keyword_coverage": null,
           "missing_keywords": [],
           "passed": false,
-          "theme": "aggregation_grain",
-          "diagnosis": "Returned 1 row(s) against 2: the grouping column was dropped, so the answer aggregates the whole table - or the groups were pivoted into columns of one row, which reads correctly and compares wrong."
+          "theme": "wrong_dimension",
+          "diagnosis": "Grouped or filtered on a different column: it returned 2026-06-01t00:00:00, 2026-07-01t00:00:00 where the answer is about 2026-06-01T00:00:00, 2026-07-01T00:00:00."
         }
       ]
     },
@@ -1197,19 +1210,19 @@
           "id": "Q17",
           "run": 1,
           "category": "sql_temporal",
-          "latency_ms": 241027,
+          "latency_ms": 607852,
           "route": "sql",
           "route_ok": true,
           "stage_ms": {
-            "route": 61746,
-            "retrieve_tables": 184,
-            "generate_sql": 98040,
-            "validate_sql": 7,
-            "execute_sql": 11,
-            "explain": 81007
+            "route": 262224,
+            "retrieve_tables": 190,
+            "generate_sql": 133418,
+            "validate_sql": 15,
+            "execute_sql": 18,
+            "explain": 211960
           },
           "error": null,
-          "answer": "April leads at $4,428,043, ahead of January at $2,104,240. June tops with $8,413,297, while August trails at $549,758. The rest are: March at $3,229,283, May at $7,122,644, February at $2,403,174, and July at $6,276,528.\n\nNote: The spine runs to 2026-12-31, past the end of the data. Joining it to a fact table with a left join from dim_date produces empty future dates.\nNote: amount is in the invoice's own currency and is not converted. Summing across currencies without filtering or converting produces a meaningless number.",
+          "answer": "January leads at $2,104,240.64, ahead of August at $6,276,528.44. February's total is $2,403,174.43, followed closely by March at $3,229,282.77. April's total invoiced amount is $4,428,043.28, while May's is $7,122,644.64. June's total is $8,413,297.21, the highest of all. July's total invoiced amount is $6,276,528.44, and then it drops to $549,758.69 in December.\n\nNote: amount is in the invoice's own currency and is not converted. Summing across currencies without filtering or converting produces a meaningless number.",
           "retrieved_tables": [
             "fct_invoice",
             "dim_date",
@@ -1217,22 +1230,13 @@
           ],
           "table_recall": 1.0,
           "missing_tables": [],
-          "generated_sql": "SELECT\n  STRFTIME(mart_date.date_day, '%Y-%m') AS month,\n  SUM(amount) FILTER(WHERE\n    is_valid_amount) AS total_invoiced\nFROM marts.fct_invoice\nJOIN marts.dim_date AS mart_date\n  ON fct_invoice.invoice_date = mart_date.date_day\nWHERE\n  mart_date.year = 2026\nGROUP BY\n  STRFTIME(mart_date.date_day, '%Y-%m')\nLIMIT 500",
+          "generated_sql": "SELECT\n  SUM(amount) AS total_invoiced\nFROM marts.fct_invoice\nWHERE\n  is_valid_amount\n  AND EXTRACT(YEAR FROM invoice_date) = 2026\n  AND EXTRACT(MONTH FROM invoice_date) IN (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)\nGROUP BY\n  EXTRACT(MONTH FROM invoice_date)\nLIMIT 500",
           "attempts": 1,
           "repaired": false,
           "generated_row_count": 8,
           "reference_row_count": 8,
           "match_type": "wrong",
-          "generated_labels": [
-            "2026-01",
-            "2026-02",
-            "2026-03",
-            "2026-04",
-            "2026-05",
-            "2026-06",
-            "2026-07",
-            "2026-08"
-          ],
+          "generated_labels": [],
           "reference_labels": [
             "2026-01-01T00:00:00",
             "2026-02-01T00:00:00",
@@ -1250,8 +1254,8 @@
           "keyword_coverage": null,
           "missing_keywords": [],
           "passed": false,
-          "theme": "date_representation",
-          "diagnosis": "The same periods in a different format: 2026-01 against 2026-01-01T00:00:00. The rows line up and the comparison still counts it wrong, because it compares values, not intentions."
+          "theme": "filter_or_value",
+          "diagnosis": "Right shape (8 rows) and matching labels but different numbers: the measure column, a filter or a join multiplied the values."
         }
       ]
     },
@@ -1275,19 +1279,20 @@
           "id": "Q18",
           "run": 1,
           "category": "sql_temporal",
-          "latency_ms": 219272,
+          "latency_ms": 740121,
           "route": "sql",
           "route_ok": true,
           "stage_ms": {
-            "route": 71252,
-            "retrieve_tables": 112,
-            "generate_sql": 99169,
-            "validate_sql": 11,
-            "execute_sql": 9,
-            "explain": 48688
+            "route": 168584,
+            "retrieve_tables": 27,
+            "generate_sql": 438060,
+            "validate_sql": 21,
+            "repair": 0,
+            "execute_sql": 15,
+            "explain": 133348
           },
           "error": null,
-          "answer": "No customers have had no activity in the last 30 days. The most likely reason is that all customers have had some activity within the last 30 days.\n\nNote: Data ends at 2026-08-01. Any window described as the last N days must be counted back from that date, not from the system date.",
+          "answer": "No customers have had activity in the last 30 days, because nothing matched the query. This is likely due to all customers having some activity within the last 30 days.\n\nNote: Data ends at 2026-08-01. Any window described as the last N days must be counted back from that date, not from the system date.\nNote: avg_satisfaction_score and avg_ticket_resolution_hours are null for customers who never rated or never had a ticket resolved. Null is not a bad score.",
           "retrieved_tables": [
             "fct_usage_daily",
             "mart_customer_health",
@@ -1296,9 +1301,9 @@
           ],
           "table_recall": 1.0,
           "missing_tables": [],
-          "generated_sql": "SELECT\n  customer_id\nFROM marts.fct_usage_daily\nWHERE\n  usage_date <= (\n    SELECT\n      MAX(usage_date)\n    FROM marts.fct_usage_daily\n  ) - INTERVAL '30' DAY\n  AND event_count_total = 0\nLIMIT 500",
-          "attempts": 1,
-          "repaired": false,
+          "generated_sql": "SELECT\n  customer_name\nFROM marts.fct_usage_daily AS fd\nJOIN marts.mart_customer_health AS mc\n  ON fd.customer_sk = mc.customer_sk\nWHERE\n  fd.usage_date <= (\n    SELECT\n      MAX(usage_date)\n    FROM marts.fct_usage_daily\n  ) - INTERVAL '30' DAY\n  AND event_count_total = 0\nLIMIT 500",
+          "attempts": 2,
+          "repaired": true,
           "generated_row_count": 0,
           "reference_row_count": 22,
           "match_type": "wrong",
@@ -1350,16 +1355,16 @@
           "id": "Q19",
           "run": 1,
           "category": "docs",
-          "latency_ms": 182375,
+          "latency_ms": 422149,
           "route": "docs",
           "route_ok": true,
           "stage_ms": {
-            "route": 73272,
-            "retrieve_chunks": 34,
-            "answer_docs": 109067
+            "route": 163477,
+            "retrieve_chunks": 47,
+            "answer_docs": 258621
           },
           "error": null,
-          "answer": "For a 40 percent discount, the approval needed is VP Sales and VP Finance jointly, with a turnaround time of 3 business days [discount-approval-matrix.md \u00a7 Approval threshold by discount percentage].",
+          "answer": "A 40 percent discount requires approval by VP Sales and VP Finance jointly [discount-approval-matrix.md \u00a7 Approval threshold by discount percentage].",
           "retrieved_tables": [],
           "table_recall": null,
           "missing_tables": [],
@@ -1407,16 +1412,16 @@
           "id": "Q20",
           "run": 1,
           "category": "docs",
-          "latency_ms": 155973,
+          "latency_ms": 495555,
           "route": "docs",
           "route_ok": true,
           "stage_ms": {
-            "route": 73734,
-            "retrieve_chunks": 136,
-            "answer_docs": 82101
+            "route": 283681,
+            "retrieve_chunks": 245,
+            "answer_docs": 211627
           },
           "error": null,
-          "answer": "Affected customers are notified within **72 hours** of the incident being confirmed as a personal data breach, and the notification names what was affected, what we know, and what we are doing. Regulatory notification follows the same 72-hour clock under GDPR Article 33. [security-faq.md \u00a7 How quickly are we told about a breach?]",
+          "answer": "According to the excerpt [security-faq.md \u00a7 How quickly are we told about a breach?], affected customers are notified within **72 hours** of the incident being confirmed as a personal data breach, and the notification names what was affected, what we know, and what we are doing. Regulatory notification follows the same 72-hour clock under GDPR Article 33.\n\n[security-faq.md \u00a7 How quickly are we told about a breach?]",
           "retrieved_tables": [],
           "table_recall": null,
           "missing_tables": [],
@@ -1464,16 +1469,16 @@
           "id": "Q21",
           "run": 1,
           "category": "docs",
-          "latency_ms": 72621,
+          "latency_ms": 344021,
           "route": "docs",
           "route_ok": true,
           "stage_ms": {
-            "route": 49093,
-            "retrieve_chunks": 134,
-            "answer_docs": 23392
+            "route": 207111,
+            "retrieve_chunks": 38,
+            "answer_docs": 136869
           },
           "error": null,
-          "answer": "According to [sla-tiers.md \u00a7 How uptime is measured], enterprise customers have a monthly uptime commitment of 99.95 percent [sla-tiers.md \u00a7 How uptime is measured].",
+          "answer": "According to the excerpt [sla-tiers.md \u00a7 How uptime is measured], the enterprise tier has a monthly uptime commitment of 99.95 percent.\n\n[sla-tiers.md \u00a7 How uptime is measured]\n\nThis figure is cited as: [sla-tiers.md \u00a7 How uptime is measured]",
           "retrieved_tables": [],
           "table_recall": null,
           "missing_tables": [],
@@ -1521,16 +1526,16 @@
           "id": "Q22",
           "run": 1,
           "category": "docs",
-          "latency_ms": 71913,
+          "latency_ms": 352248,
           "route": "docs",
           "route_ok": true,
           "stage_ms": {
-            "route": 41115,
-            "retrieve_chunks": 112,
-            "answer_docs": 30685
+            "route": 217514,
+            "retrieve_chunks": 42,
+            "answer_docs": 134690
           },
           "error": null,
-          "answer": "According to the provided excerpts, an enterprise customer has 60 calendar days' notice required to prevent auto-renewal.\n\n[renewal-process.md \u00a7 Auto-renewal and notice]\n\nThis information can be found in the \"Auto-renewal and notice\" section of the renewal process document.",
+          "answer": "According to the excerpt [renewal-process.md \u00a7 Auto-renewal and notice], enterprise customers have 60 calendar days' notice required to prevent auto-renewal.\n\n[renewal-process.md \u00a7 Auto-renewal and notice]\n\nThis information is supported by:\n\n[renewal-process.md \u00a7 Auto-renewal and notice]",
           "retrieved_tables": [],
           "table_recall": null,
           "missing_tables": [],
@@ -1572,23 +1577,23 @@
       "expects_refusal": false,
       "reference_sql": null,
       "reference_row_count": null,
-      "passed": true,
+      "passed": false,
       "stable": true,
       "runs": [
         {
           "id": "Q23",
           "run": 1,
           "category": "docs",
-          "latency_ms": 65749,
+          "latency_ms": 258867,
           "route": "docs",
           "route_ok": true,
           "stage_ms": {
-            "route": 28637,
-            "retrieve_chunks": 111,
-            "answer_docs": 37000
+            "route": 127776,
+            "retrieve_chunks": 40,
+            "answer_docs": 131048
           },
           "error": null,
-          "answer": "According to [refund-policy.md \u00a7 Request window], a customer has 30 calendar days to request a refund on a monthly subscription charge. This is measured from the invoice date.\n\n[refund-policy.md \u00a7 Request window]",
+          "answer": "According to the excerpt [refund-policy.md \u00a7 Request window], a customer has 30 calendar days to request a refund on a monthly subscription charge.\n\n[refund-policy.md \u00a7 Request window]\n\nRequests outside the window are declined by default. The VP of Finance is the only person who may accept a late request, and does so in writing with a stated reason.\n\n[Citation: [refund-policy.md \u00a7 Request window]]",
           "retrieved_tables": [],
           "table_recall": null,
           "missing_tables": [],
@@ -1606,11 +1611,13 @@
           ],
           "citation_precision": 1.0,
           "cited_expected_doc": true,
-          "keyword_coverage": 1.0,
-          "missing_keywords": [],
-          "passed": true,
-          "theme": "",
-          "diagnosis": ""
+          "keyword_coverage": 0.5,
+          "missing_keywords": [
+            "invoice date"
+          ],
+          "passed": false,
+          "theme": "answer_content",
+          "diagnosis": "The answer never says 'invoice date'."
         }
       ]
     },
@@ -1629,23 +1636,23 @@
       "expects_refusal": false,
       "reference_sql": null,
       "reference_row_count": null,
-      "passed": false,
+      "passed": true,
       "stable": true,
       "runs": [
         {
           "id": "Q24",
           "run": 1,
           "category": "docs",
-          "latency_ms": 69933,
+          "latency_ms": 283678,
           "route": "docs",
           "route_ok": true,
           "stage_ms": {
-            "route": 25730,
-            "retrieve_chunks": 123,
-            "answer_docs": 44079
+            "route": 155443,
+            "retrieve_chunks": 34,
+            "answer_docs": 128199
           },
           "error": null,
-          "answer": "According to the excerpt [sla-tiers.md \u00a7 First response targets], for a high-priority ticket on the growth plan, the first response target is 8 business hours [sla-tiers.md \u00a7 First response targets].",
+          "answer": "According to the excerpt [sla-tiers.md \u00a7 First response targets], the first response target for an urgent ticket on the growth plan is 4 business hours.\n\n[sla-tiers.md \u00a7 First response targets]",
           "retrieved_tables": [],
           "table_recall": null,
           "missing_tables": [],
@@ -1663,13 +1670,11 @@
           ],
           "citation_precision": 1.0,
           "cited_expected_doc": true,
-          "keyword_coverage": 0.0,
-          "missing_keywords": [
-            "4 business hours"
-          ],
-          "passed": false,
-          "theme": "answer_content",
-          "diagnosis": "The answer never says '4 business hours'."
+          "keyword_coverage": 1.0,
+          "missing_keywords": [],
+          "passed": true,
+          "theme": "",
+          "diagnosis": ""
         }
       ]
     },
@@ -1698,22 +1703,22 @@
           "id": "Q25",
           "run": 1,
           "category": "hybrid",
-          "latency_ms": 456602,
+          "latency_ms": 1286416,
           "route": "hybrid",
           "route_ok": true,
           "stage_ms": {
-            "route": 47567,
-            "retrieve_tables": 19,
-            "generate_sql": 53340,
-            "validate_sql": 7,
-            "execute_sql": 3,
-            "explain": 234935,
-            "retrieve_chunks": 28,
-            "answer_docs": 80897,
-            "synthesize": 120697
+            "route": 124256,
+            "retrieve_tables": 32,
+            "generate_sql": 282900,
+            "validate_sql": 9,
+            "execute_sql": 4,
+            "explain": 280145,
+            "retrieve_chunks": 24,
+            "answer_docs": 189837,
+            "synthesize": 599015
           },
           "error": null,
-          "answer": "Enterprise customers Donovan-Harris, Edwards, Hines And Jimenez, Gonzales-Harrison, Pearson And Sons, Martinez-Dudley, Nichols-Mitchell, Young-Walter, Burton Ltd, Blake Group, and Phillips, Wagner And Jordan are at high churn risk. The playbook says to escalate to a named technical account owner within 5 business days for these accounts, as per [churn-playbook.md \u00a7 High support volume]. The query did not return the individual drivers that would allow for prescribed interventions per driver, which are found in [churn-playbook.md].\n\nNote: Since the result table does not provide any per-account measures, it is not possible to assign specific prescriptions based on individual account data.",
+          "answer": "Enterprise customers Martinez-Dudley, Young-Walter, Burton Ltd, Nichols-Mitchell, Edwards, Hines And Jimenez, Phillips, Wagner And Jordan, Pearson And Sons, Gonzales-Harrison, Blake Group, and Boone-Davis are at high churn risk.\n\nFor these accounts, the playbook recommends opening a save case and bringing the finance owner into the first call [churn-playbook.md \u00a7 Save case]. The query did not return individual risk drivers, so we cannot assign specific interventions to each account. To do so, the query would need to return columns such as tickets_last_90d, usage_trend_90d, invoice_overdue_count, and avg_satisfaction_score.\n\nNote that there is no figure that tells these accounts apart, so a paragraph per account would be the same paragraph repeated.",
           "retrieved_tables": [
             "mart_customer_health",
             "dim_customer",
@@ -1721,7 +1726,7 @@
           ],
           "table_recall": 1.0,
           "missing_tables": [],
-          "generated_sql": "SELECT\n  dc.customer_name,\n  mc.churn_risk_band\nFROM marts.dim_customer AS dc\nJOIN marts.mart_customer_health AS mc\n  ON dc.customer_sk = mc.customer_sk\nWHERE\n  dc.plan_tier = 'enterprise' AND mc.churn_risk_band = 'high'\nLIMIT 500",
+          "generated_sql": "SELECT\n  customer_name,\n  churn_risk_band\nFROM marts.mart_customer_health\nWHERE\n  plan_tier = 'enterprise' AND churn_risk_band = 'high'\nLIMIT 500",
           "attempts": 1,
           "repaired": false,
           "generated_row_count": 11,
@@ -1758,15 +1763,15 @@
               "section": "High support volume"
             },
             {
-              "doc": "churn-playbook.md",
-              "section": "How churn risk is scored"
+              "doc": "data-dictionary.md",
+              "section": "Churn risk scoring"
             }
           ],
-          "citation_precision": 1.0,
+          "citation_precision": 0.5,
           "cited_expected_doc": true,
           "keyword_coverage": 0.5,
           "missing_keywords": [
-            "usage"
+            "escalat"
           ],
           "passed": false,
           "theme": "filter_or_value",
@@ -1798,21 +1803,21 @@
           "id": "Q26",
           "run": 1,
           "category": "hybrid",
-          "latency_ms": 485513,
+          "latency_ms": 1438415,
           "route": "hybrid",
           "route_ok": true,
           "stage_ms": {
-            "route": 40534,
-            "retrieve_tables": 151,
-            "generate_sql": 444728,
-            "validate_sql": 19,
+            "route": 124307,
+            "retrieve_tables": 26,
+            "generate_sql": 1313846,
+            "validate_sql": 66,
             "repair": 0,
-            "retrieve_chunks": 114,
-            "answer_docs": 94028,
+            "retrieve_chunks": 31,
+            "answer_docs": 289100,
             "synthesize": 0
           },
-          "error": "Your SQL failed to execute: Binder Error: Referenced column \"days_to_payment\" not found in FROM clause!\nCandidate bindings: \"last_payment_date\", \"days_overdue\", \"is_valid_amount\", \"payment_count\", \"has_valid_customer\"\n\nLINE 4:   AVG(days_to_payment) AS avg_refund_time\n              ^",
-          "answer": "Approvers respond within **2 business days** [refund-policy.md \u00a7 Approval turnaround] of a complete request.\n\nOnce approved, the refund is paid within **10 business days** [Processing time]. This figure is measured from approval, not from the original request, and excludes the time the customer's own bank takes to settle.\n\nThere is no information provided about which customers have more than one overdue invoice. The excerpts do not cover this aspect of the question.\n\nThe refund payment process does not depend on the number of overdue invoices a customer has. The payment timeline remains the same at **10 business days** [Processing time] after approval.\n\nThe data lookup failed (Your SQL failed to execute: Binder Error: Referenced column \"days_to_payment\" not found in FROM clause!\nCandidate bindings: \"last_payment_date\", \"days_overdue\", \"is_valid_amount\", \"payment_count\", \"has_valid_customer\"\n\nLINE 4:   AVG(days_to_payment) AS avg_refund_time\n              ^), so this answer draws on the policy documents alone and contains no figures from the warehouse.",
+          "error": "Your SQL failed to execute: Binder Error: Referenced column \"customer_name\" not found in FROM clause!\nCandidate bindings: \"customer_id\", \"customer_sk\", \"due_date\", \"last_payment_date\", \"amount\"\n\nLINE 9:   customer_name\n          ^",
+          "answer": "According to the excerpt [refund-policy.md \u00a7 Approval turnaround], Approvers respond within **2 business days** of a complete request.\n\nOnce approved, the refund is paid within **10 business days** (from the same excerpt).\n\nThere is no information in the provided excerpts about which customers have more than one overdue invoice. The question is not covered by the given documents.\n\nThe only figures mentioned are:\n\n* 2 business days for approver response\n* 10 business days for refund payment after approval\n\nThese figures come from [refund-policy.md \u00a7 Approval turnaround] and [refund-policy.md \u00a7 Processing time], respectively.\n\nThe data lookup failed (Your SQL failed to execute: Binder Error: Referenced column \"customer_name\" not found in FROM clause!\nCandidate bindings: \"customer_id\", \"customer_sk\", \"due_date\", \"last_payment_date\", \"amount\"\n\nLINE 9:   customer_name\n          ^), so this answer draws on the policy documents alone and contains no figures from the warehouse.",
           "retrieved_tables": [
             "fct_invoice",
             "fct_payment",
@@ -1830,6 +1835,10 @@
             {
               "doc": "refund-policy.md",
               "section": "Approval turnaround"
+            },
+            {
+              "doc": "refund-policy.md",
+              "section": "Processing time"
             }
           ],
           "citation_precision": 1.0,
@@ -1838,7 +1847,7 @@
           "missing_keywords": [],
           "passed": false,
           "theme": "sql_generation",
-          "diagnosis": "No executable query after 3 attempt(s): Your SQL failed to execute: Binder Error: Referenced column \"days_to_payment\" not found in FROM clause! Candidate bindings: \"last_payment_date\", \"days_overdue\"..."
+          "diagnosis": "No executable query after 3 attempt(s): Your SQL failed to execute: Binder Error: Referenced column \"customer_name\" not found in FROM clause! Candidate bindings: \"customer_id\", \"customer_sk\", \"due_da..."
         }
       ]
     },
@@ -1866,22 +1875,23 @@
           "id": "Q27",
           "run": 1,
           "category": "hybrid",
-          "latency_ms": 503687,
+          "latency_ms": 1672917,
           "route": "hybrid",
           "route_ok": true,
           "stage_ms": {
-            "route": 34548,
-            "retrieve_tables": 148,
-            "generate_sql": 208310,
-            "validate_sql": 9,
-            "execute_sql": 6,
-            "explain": 124836,
-            "retrieve_chunks": 104,
-            "answer_docs": 165940,
-            "synthesize": 135797
+            "route": 274823,
+            "retrieve_tables": 31,
+            "generate_sql": 965341,
+            "validate_sql": 27,
+            "repair": 0,
+            "execute_sql": 29,
+            "explain": 288689,
+            "retrieve_chunks": 37,
+            "answer_docs": 296567,
+            "synthesize": 143776
           },
           "error": null,
-          "answer": "Here is the answer:\n\nC00217 scores 2575.0, driven by a total uptime of 2575.0 minutes in the calendar month, which meets the enterprise tier's monthly uptime commitment of 99.95 percent [sla-tiers.md \u00a7 How uptime is measured]. No action is prescribed for this account.\n\nC00354 scores 115.0, with no resolution target specified. The policy does not prescribe an action for this account.\n\nC00212 scores 129.0, with no resolution target specified. The policy does not prescribe an action for this account.\n\n...\n\nNote: I will continue to list the accounts in the same manner until all 31 rows are covered.",
+          "answer": "Our enterprise customers in EMEA are none, and we owe them nothing.\n\nSince the query returned zero rows, there are no individual risk drivers to discuss. However, for a high-risk account in general, the policy prescribes that we open a save case and bring the finance owner into the first call [churn-playbook.md \u00a7 Save case].",
           "retrieved_tables": [
             "mart_customer_health",
             "fct_invoice",
@@ -1891,24 +1901,13 @@
           ],
           "table_recall": 1.0,
           "missing_tables": [],
-          "generated_sql": "SELECT\n  d.customer_id,\n  SUM(st.resolution_hours) AS total_uptime\nFROM marts.dim_customer AS d\nJOIN marts.fct_support_ticket AS st\n  ON d.customer_sk = st.customer_sk\nWHERE\n  d.region = 'emea' AND d.plan_tier = 'enterprise'\nGROUP BY\n  d.customer_id\nLIMIT 500",
-          "attempts": 1,
-          "repaired": false,
-          "generated_row_count": 31,
+          "generated_sql": "SELECT\n  d.customer_name,\n  SUM(fs.resolution_hours) AS total_uptime\nFROM marts.fct_support_ticket AS fs\nJOIN marts.dim_customer AS d\n  ON fs.customer_sk = d.customer_sk\nWHERE\n  fs.priority = 'urgent' AND d.plan_tier = 'enterprise' AND d.region = 'EMEA'\nGROUP BY\n  d.customer_name\nLIMIT 500",
+          "attempts": 2,
+          "repaired": true,
+          "generated_row_count": 0,
           "reference_row_count": 28,
           "match_type": "wrong",
-          "generated_labels": [
-            "c00001",
-            "c00002",
-            "c00057",
-            "c00069",
-            "c00154",
-            "c00193",
-            "c00212",
-            "c00217",
-            "c00222",
-            "c00268"
-          ],
+          "generated_labels": [],
           "reference_labels": [
             "ballard ltd",
             "boone llc",
@@ -1926,19 +1925,17 @@
             {
               "doc": "sla-tiers.md",
               "section": "How uptime is measured"
-            },
-            {
-              "doc": "sla-tiers.md",
-              "section": "Resolution targets"
             }
           ],
           "citation_precision": 1.0,
           "cited_expected_doc": true,
-          "keyword_coverage": 1.0,
-          "missing_keywords": [],
+          "keyword_coverage": 0.0,
+          "missing_keywords": [
+            "99.95"
+          ],
           "passed": false,
-          "theme": "identifier_projection",
-          "diagnosis": "Selected the key column, not the name: it returned c00001 where the answer reads ballard ltd."
+          "theme": "empty_result",
+          "diagnosis": "Returned nothing where the answer is 28 rows: the filter matched no row at all, which is a different mistake from filtering too tightly."
         }
       ]
     },
@@ -1966,23 +1963,23 @@
           "id": "Q28",
           "run": 1,
           "category": "hybrid",
-          "latency_ms": 619549,
+          "latency_ms": 1790427,
           "route": "hybrid",
           "route_ok": true,
           "stage_ms": {
-            "route": 27456,
-            "retrieve_tables": 115,
-            "generate_sql": 501328,
-            "validate_sql": 11,
+            "route": 424624,
+            "retrieve_tables": 34,
+            "generate_sql": 953971,
+            "validate_sql": 16,
             "repair": 0,
-            "execute_sql": 3,
-            "explain": 27370,
-            "retrieve_chunks": 175,
-            "answer_docs": 265255,
-            "synthesize": 63185
+            "execute_sql": 38,
+            "explain": 160001,
+            "retrieve_chunks": 43,
+            "answer_docs": 371864,
+            "synthesize": 251643
           },
           "error": null,
-          "answer": "The accounts with an average satisfaction score below 3 are C00587, C00237, C00692, and so on, up to C00775.\n\nThese accounts have a low satisfaction score, which fires the \"Low Satisfaction\" playbook. According to [churn-playbook.md \u00a7 Low satisfaction], a director-level apology call is booked within three business days to listen to customers' concerns, not to offer compensation. The call is for listening only, and any service credit or refund is governed by separate policies.\n\nThe query did not return the individual risk drivers that would allow for per-account plays to be assigned.",
+          "answer": "The accounts with an average satisfaction score below 3 are Scott, Mendoza And Harris, Martinez-Dudley, Jackson-Cortez, Cook-Hines, Chambers And Sons, Wilson-Harris, Rangel Llc, Ramirez, Strickland And Washington, Shaw-Carr, Patel, Erickson And Evans, Turner-Sharp, Parker, Ortiz And Powell, Faulkner-Grant, Hernandez, Cole And Watson, Ortiz-Morgan, Rodriguez-Hall, Davis And Sons, Boyle-Smith, Blackwell Llc, Kerr-Evans, Garcia And Sons, Novak Plc, Duran Llc, Hickman-Evans, and Arnold And Sons. The playbook recommends a director-level apology call within 3 business days to address low satisfaction, as stated in [churn-playbook.md \u00a7 Low satisfaction]. This prescription is not specific to individual accounts but rather applies to the group as a whole.\n\nThe query would need to return additional columns such as average satisfaction score and customer ID to assign per-account plays. However, since the result table only contains the customer name and playbook, it does not provide the necessary information to differentiate between accounts.",
           "retrieved_tables": [
             "mart_customer_health",
             "dim_customer",
@@ -1990,23 +1987,23 @@
           ],
           "table_recall": 1.0,
           "missing_tables": [],
-          "generated_sql": "SELECT\n  customer_id\nFROM marts.mart_customer_health\nWHERE\n  avg_satisfaction_score < 3\nLIMIT 500",
-          "attempts": 3,
+          "generated_sql": "SELECT\n  customer_name,\n  'Improve communication' AS playbook\nFROM marts.mart_customer_health\nINNER JOIN (\n  SELECT\n    customer_id,\n    AVG(satisfaction_score) AS avg_satisfaction\n  FROM marts.fct_support_ticket\n  GROUP BY\n    customer_id\n) AS satisfaction_scores\n  ON mart_customer_health.customer_id = satisfaction_scores.customer_id\nWHERE\n  avg_satisfaction < 3\nLIMIT 500",
+          "attempts": 2,
           "repaired": true,
           "generated_row_count": 90,
           "reference_row_count": 90,
           "match_type": "wrong",
           "generated_labels": [
-            "c00005",
-            "c00019",
-            "c00020",
-            "c00032",
-            "c00041",
-            "c00049",
-            "c00053",
-            "c00054",
-            "c00056",
-            "c00057"
+            "arnold and sons",
+            "arroyo, miller and tucker",
+            "austin, day and johnson",
+            "barnes plc",
+            "bennett group",
+            "berry-mckinney",
+            "blackwell llc",
+            "blake group",
+            "blevins-ballard",
+            "boone-davis"
           ],
           "reference_labels": [
             "arnold and sons",
@@ -2020,7 +2017,7 @@
             "blevins-ballard",
             "boone-davis"
           ],
-          "label_overlap": 0.0,
+          "label_overlap": 1.0,
           "citations": [
             {
               "doc": "churn-playbook.md",
@@ -2032,8 +2029,8 @@
           "keyword_coverage": 1.0,
           "missing_keywords": [],
           "passed": false,
-          "theme": "identifier_projection",
-          "diagnosis": "Selected the key column, not the name: it returned c00005 where the answer reads arnold and sons."
+          "theme": "filter_or_value",
+          "diagnosis": "Right shape (90 rows) and matching labels but different numbers: the measure column, a filter or a join multiplied the values."
         }
       ]
     },
@@ -2055,15 +2052,15 @@
           "id": "Q29",
           "run": 1,
           "category": "clarify",
-          "latency_ms": 121679,
+          "latency_ms": 386760,
           "route": "clarify",
           "route_ok": true,
           "stage_ms": {
-            "route": 121679,
+            "route": 386753,
             "clarify": 0
           },
           "error": null,
-          "answer": "Do you mean the overall customer health score, the number of customers at high churn risk, or the percentage of accounts with open support tickets?",
+          "answer": "Do you mean the overall customer health, the number of support tickets open, or the total ARR?",
           "retrieved_tables": [],
           "table_recall": null,
           "missing_tables": [],
@@ -2102,19 +2099,20 @@
           "id": "Q30",
           "run": 1,
           "category": "clarify",
-          "latency_ms": 162096,
+          "latency_ms": 656753,
           "route": "sql",
           "route_ok": false,
           "stage_ms": {
-            "route": 84921,
-            "retrieve_tables": 705,
-            "generate_sql": 42901,
-            "validate_sql": 83,
-            "execute_sql": 5,
-            "explain": 33465
+            "route": 231159,
+            "retrieve_tables": 44,
+            "generate_sql": 396791,
+            "validate_sql": 208,
+            "repair": 0,
+            "execute_sql": 27,
+            "explain": 28373
           },
           "error": null,
-          "answer": "Customers with a high churn risk score lead at 10, ahead of all others also scoring 100.\n\nNote: Churn risk is a deterministic rules-based score, not a machine learning prediction. Do not describe it as a probability or a likelihood percentage.",
+          "answer": "The top customer is White Llc, tied with several others at 100.0, ahead of Hickman-Evans, Carrillo, Vaughn And Fowler, Blake Group, Hartman, Romero And Smith, Sandoval-Cunningham, Austin, Day And Johnson, Taylor, Wright And Davidson, Martinez-Dudley, and Bennett Group all at 100.0.\n\nNote: avg_satisfaction_score and avg_ticket_resolution_hours are null for customers who never rated or never had a ticket resolved. Null is not a bad score.",
           "retrieved_tables": [
             "dim_customer",
             "mart_customer_health",
@@ -2123,9 +2121,9 @@
           ],
           "table_recall": null,
           "missing_tables": [],
-          "generated_sql": "SELECT\n  customer_id,\n  churn_risk_score\nFROM mart_customer_health\nORDER BY\n  churn_risk_score DESC\nLIMIT 10",
-          "attempts": 1,
-          "repaired": false,
+          "generated_sql": "SELECT\n  customer_name,\n  AVG(churn_risk_score) AS avg_churn_score\nFROM mart_customer_health\nGROUP BY\n  customer_name\nORDER BY\n  avg_churn_score DESC\nLIMIT 10",
+          "attempts": 2,
+          "repaired": true,
           "generated_row_count": 10,
           "match_type": null,
           "reference_row_count": null,
