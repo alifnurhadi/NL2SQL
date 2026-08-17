@@ -176,19 +176,19 @@ query's, compared as sorted tuples. Full scoreboard in `evals/scoreboard.md`.
 | Metric | Value | Measured over |
 |---|---|---|
 | **Execution accuracy** | **23.8%** | 21 questions with a reference query |
-| Route accuracy | 93.3% | 30 questions |
+| Route accuracy | 90.0% | 30 questions |
 | Table retrieval recall | 97.7% | questions with expected tables |
 | Citation precision | 91.7% | emitted citations |
-| Repair rate | 60.9% | questions that generated SQL |
-| Fully passing questions | 36.7% | every declared check clean |
+| Repair rate | 62.5% | questions that generated SQL |
+| Fully passing questions | 33.3% | every declared check clean |
 
 **That accuracy is not good enough for unsupervised use, and the number is the point of
-reporting it.** Two things are worth saying plainly about it. First, an earlier run of
-the identical golden set scored 28.6% execution accuracy and 30.4% repair rate; the
-spread between two runs of the same code on the same local `llama3` is itself a result,
-and it is why a single headline number from an LLM system should be read as a sample
-rather than a measurement. Second, the failures are diagnosed by cause rather than
-bucketed: retrieval recall is 97.7% and route accuracy 93.3%, so the system is finding
+reporting it.** Two things are worth saying plainly about it. First, the identical
+golden set has been run three times against the same local `llama3` and scored 28.6%,
+23.8% and 23.8%; that spread is itself a result, and it is why a single headline number
+from an LLM system should be read as a sample rather than a measurement. Second, the
+failures are diagnosed by cause rather than
+bucketed: retrieval recall is 97.7% and route accuracy 90.0%, so the system is finding
 the right tables and taking the right path — it is the SQL generation that misses, most
 often by selecting a key column where a name was wanted, or by inventing a filter. Those
 are catalog and prompt problems, not architecture problems, which is a much better place
