@@ -1,0 +1,66 @@
+{
+  "question": "Which enterprise customers are at high churn risk and what should I do?",
+  "captured_wall_ms": 344766,
+  "route": "hybrid",
+  "route_reason": "The answer needs a measurement from the warehouse (high churn risk) and a rule from the documents (what should I do?)",
+  "latency_ms": 344760,
+  "sql": "SELECT\n  customer_name\nFROM marts.mart_customer_health\nWHERE\n  plan_tier = 'enterprise' AND churn_risk_band = 'high'\nLIMIT 500",
+  "rows": 11,
+  "attempts": 1,
+  "citations": [
+    "churn-playbook.md \u00a7 High support volume"
+  ],
+  "answer_chars": 549,
+  "trace": [
+    {
+      "step": "route",
+      "ms": 53229,
+      "detail": "Sent to hybrid: The answer needs a measurement from the warehouse (high churn risk) and a rule from the documents (what should I do?)"
+    },
+    {
+      "step": "retrieve_tables",
+      "ms": 1558,
+      "detail": "Matched 3 catalog table(s): mart_customer_health, fct_support_ticket, dim_customer."
+    },
+    {
+      "step": "generate_sql",
+      "ms": 118800,
+      "detail": "Wrote a candidate query. To identify enterprise customers at high churn risk and determine what actions to take, we need to filter mart_customer_health by plan_tier='enterprise' and ch\u2026"
+    },
+    {
+      "step": "validate_sql",
+      "ms": 59,
+      "detail": "Guard passed: single read-only select over marts.mart_customer_health, row cap applied."
+    },
+    {
+      "step": "execute_sql",
+      "ms": 16,
+      "detail": "Query returned 11 row(s) across 1 column(s)."
+    },
+    {
+      "step": "explain",
+      "ms": 95315,
+      "detail": "Explained the result in plain language (267 chars)."
+    },
+    {
+      "step": "retrieve_chunks",
+      "ms": 1724,
+      "detail": "Retrieved 5 chunk(s) from 4 document(s): churn-playbook.md, data-dictionary.md, refund-policy.md, renewal-process.md (best score 0.649)."
+    },
+    {
+      "step": "answer_docs",
+      "ms": 187722,
+      "detail": "Answered from the excerpts with 1 citation(s) (539 chars)."
+    },
+    {
+      "step": "parallel",
+      "ms": 215872,
+      "detail": "Warehouse and document engines ran together: 215872 ms of wall clock against 405318 ms of work."
+    },
+    {
+      "step": "synthesize",
+      "ms": 75657,
+      "detail": "Fused 11 result row(s) and 1 citation(s) into one answer (549 chars)."
+    }
+  ]
+}

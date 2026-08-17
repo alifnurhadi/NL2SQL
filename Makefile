@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install seed ingest build docs lineage index ask eval app check all
+.PHONY: help install seed ingest build docs lineage diagrams index ask eval app check all
 
 VENV := .venv
 BIN := $(VENV)/bin
@@ -36,6 +36,9 @@ docs:  ## dbt docs generate, then regenerate docs/lineage.md from the manifest
 
 lineage:  ## Regenerate docs/lineage.md from the existing manifest
 	$(BIN)/python scripts/generate_lineage_doc.py
+
+diagrams:  ## Regenerate the README diagrams into docs/img/
+	$(BIN)/python scripts/generate_diagrams.py
 
 index:  ## Build catalog and doc vector indexes
 	$(BIN)/python -m engine.catalog
