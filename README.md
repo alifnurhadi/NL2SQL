@@ -240,8 +240,17 @@ cheapest source of catalog improvements that exists.
 
 ## Run it yourself
 
-Requires Python 3.11+ and a local [Ollama](https://ollama.com) with `llama3` and
-`nomic-embed-text` pulled, or an OpenAI key in `.env` (see `.env.example`).
+Requires Python 3.11+ and a local [Ollama](https://ollama.com):
+
+```bash
+ollama pull llama3 && ollama pull nomic-embed-text
+cp .env.example .env          # defaults to ollama; no API key needed
+```
+
+Every number above was measured on exactly that pair. To run it on OpenAI instead, or to
+add Anthropic, read `docs/providers.md` first — it is env-only for OpenAI, but changing
+the embedding model requires rebuilding both vector indexes, and the accuracy figures do
+not carry across providers.
 
 ```bash
 make install    # dependencies into .venv
