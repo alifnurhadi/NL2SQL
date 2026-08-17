@@ -13,6 +13,12 @@ A NL2SQL + RAG system over a dbt-modeled DuckDB warehouse. The data engineering 
 - A task is done when its **Acceptance** commands run and exit 0. Run them. Do not assume.
 - If blocked, stop and report. Never stub a function to make a check pass.
 - Append one line to `PROGRESS.md` after each task: `T## | done | note | timestamp`.
+ 
+## Verification policy
+- Run each verification command at most ONCE per task.
+- If a verification fails, print the output, state the failure, and STOP.
+- Do not attempt fixes or re-runs unless I explicitly ask.
+- Never re-run a command that already succeeded this session.
 
 ## Hard rules
 
