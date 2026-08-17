@@ -42,6 +42,19 @@ _DEFAULT_TIMEOUT_S = 600
 _embedding_cache: dict[str, list[float]] | None = None
 _embedding_dims: dict[str, int] = {}
 
+# One record per provider call, drained by the caller. This is the only place that sees
+# every generation and every embedding, so it is the only place a per-question token and
+# cost figure can be measured rather than reconstructed from whatever the trace happened
+# to keep. Bounded like the engine traces, for the same reason: a Streamlit session that
+# never drains must not grow without limit.
+USAGE: list[dict] = []
+_USAGE_LIMIT = 500
+
+# Four characters per token, the same rule of thumb `engine.rag` chunks by. Every figure
+# derived from it is an estimate and is labelled as one; neither provider returns a token
+# count through the code paths above.
+CHARS_PER_TOKEN = 4
+
 
 class LLMProviderError(RuntimeError):
     """The provider was reachable in principle but the call did not succeed."""
@@ -55,11 +68,23 @@ def complete(
 ) -> str:
     """Generate a completion for a single prompt and return the text."""
     provider = _provider()
+    started = time.perf_counter()
+
     if provider == "openai":
-        return _openai_complete(prompt, system, temperature, max_tokens)
-    if provider == "ollama":
-        return _ollama_complete(prompt, system, temperature, max_tokens)
-    raise LLMConfigError(f"Unknown LLM_PROVIDER '{provider}'. Expected 'openai' or 'ollama'.")
+        text = _openai_complete(prompt, system, temperature, max_tokens)
+    elif provider == "ollama":
+        text = _ollama_complete(prompt, system, temperature, max_tokens)
+    else:
+        raise LLMConfigError(f"Unknown LLM_PROVIDER '{provider}'. Expected 'openai' or 'ollama'.")
+
+    _record_usage(
+        kind="complete",
+        model=chat_model(),
+        in_chars=len(prompt) + len(system),
+        out_chars=len(text),
+        elapsed_ms=int((time.perf_counter() - started) * 1000),
+    )
+    return text
 
 
 def embed(texts: list[str]) -> list[list[float]]:
@@ -71,8 +96,9 @@ def embed(texts: list[str]) -> list[list[float]]:
     if not texts:
         return []
 
-    model = _embed_model()
+    model = embed_model()
     cache = _load_cache()
+    started = time.perf_counter()
 
     keys = [_cache_key(model, text) for text in texts]
     missing = [(key, text) for key, text in zip(keys, texts, strict=True) if key not in cache]
@@ -88,7 +114,56 @@ def embed(texts: list[str]) -> list[list[float]]:
         vectors = _embed_uncached(pending_texts)
         _append_to_cache(dict(zip(pending_keys, vectors, strict=True)))
 
+    # Only the texts that actually reached the provider are billable; a cache hit costs
+    # nothing and must not inflate the cost figure. Both counts are recorded so a reader
+    # can see how much of the run the cache absorbed.
+    _record_usage(
+        kind="embed",
+        model=model,
+        in_chars=sum(len(text) for text in pending.values()),
+        out_chars=0,
+        elapsed_ms=int((time.perf_counter() - started) * 1000),
+        billed_texts=len(pending),
+        cached_texts=len(texts) - len(pending),
+    )
     return [cache[key] for key in keys]
+
+
+def drain_usage() -> list[dict]:
+    """Return the provider-call records collected so far and clear the buffer."""
+    records = list(USAGE)
+    USAGE.clear()
+    return records
+
+
+def estimate_tokens(chars: int) -> int:
+    """Approximate a token count from a character count."""
+    return round(chars / CHARS_PER_TOKEN)
+
+
+def chat_model() -> str:
+    """The chat model name for the active provider."""
+    provider = _provider()
+    if provider == "openai":
+        return os.environ.get("OPENAI_CHAT_MODEL", "gpt-4o-mini")
+    if provider == "ollama":
+        return os.environ.get("OLLAMA_CHAT_MODEL", "llama3.1:8b")
+    raise LLMConfigError(f"Unknown LLM_PROVIDER '{provider}'. Expected 'openai' or 'ollama'.")
+
+
+def _record_usage(kind: str, model: str, in_chars: int, out_chars: int, **fields: object) -> None:
+    USAGE.append(
+        {
+            "kind": kind,
+            "model": model,
+            "in_chars": in_chars,
+            "out_chars": out_chars,
+            "in_tokens": estimate_tokens(in_chars),
+            "out_tokens": estimate_tokens(out_chars),
+            **fields,
+        }
+    )
+    del USAGE[:-_USAGE_LIMIT]
 
 
 def embedding_dim() -> int:
@@ -97,7 +172,7 @@ def embedding_dim() -> int:
     Derived by embedding a probe string once. The probe goes through the same cache
     as any other text, so the cost is paid at most once per model.
     """
-    model = _embed_model()
+    model = embed_model()
     if model not in _embedding_dims:
         _embedding_dims[model] = len(embed(["probe"])[0])
     return _embedding_dims[model]
@@ -114,7 +189,8 @@ def _timeout_s() -> float:
     return float(os.environ.get("LLM_TIMEOUT_S", _DEFAULT_TIMEOUT_S))
 
 
-def _embed_model() -> str:
+def embed_model() -> str:
+    """The embedding model name for the active provider."""
     provider = _provider()
     if provider == "openai":
         return os.environ.get("OPENAI_EMBED_MODEL", "text-embedding-3-small")
@@ -157,7 +233,7 @@ def _openai_client() -> Any:
 
 def _openai_complete(prompt: str, system: str, temperature: float, max_tokens: int) -> str:
     client = _openai_client()
-    model = os.environ.get("OPENAI_CHAT_MODEL", "gpt-4o-mini")
+    model = chat_model()
 
     messages: list[dict[str, str]] = []
     if system:
@@ -218,7 +294,7 @@ def _ollama_post(path: str, payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _ollama_complete(prompt: str, system: str, temperature: float, max_tokens: int) -> str:
-    model = os.environ.get("OLLAMA_CHAT_MODEL", "llama3.1:8b")
+    model = chat_model()
 
     messages: list[dict[str, str]] = []
     if system:

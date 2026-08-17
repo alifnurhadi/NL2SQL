@@ -45,8 +45,8 @@ ask:  ## Ask a single question via CLI: make ask Q="..."
 	@test -n "$(Q)" || { echo 'usage: make ask Q="your question"'; exit 2; }
 	$(BIN)/python scripts/ask.py "$(Q)" $(ASK_FLAGS)
 
-eval:  ## Run the golden set into evals/scoreboard.md
-	@echo "TODO: implemented in T26"
+eval:  ## Run the golden set into evals/scoreboard.md: make eval [EVAL_FLAGS="--only docs"]
+	$(BIN)/python evals/run_eval.py $(EVAL_FLAGS)
 
 app:  ## Launch the Streamlit UI
 	@echo "TODO: implemented in T27"
