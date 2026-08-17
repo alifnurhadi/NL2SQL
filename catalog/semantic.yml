@@ -1,9 +1,3 @@
-# InsightLayer semantic catalog
-#
-# The contract between natural language and SQL. Descriptions are kept in sync
-# with warehouse/models/marts/schema.yml; T30 verifies they agree. Staging and
-# raw tables are deliberately absent: the agent must never query them, and
-# engine/guards.py uses this file as its table allowlist.
 version: 1
 database: warehouse.duckdb
 default_schema: marts
@@ -23,6 +17,7 @@ global_context:
     - "For any question about a customer's current state, prefer mart_customer_health. It is one row per customer and needs no validity-window filter."
     - "When joining to dim_customer directly, always filter is_current = true or constrain the date between valid_from and valid_to. Joining on customer_id alone fans out rows for customers with tier history."
     - "Prefer the pre-aggregated columns in mart_customer_health over recomputing them from the fact tables. They encode decisions about null handling and window length that a fresh aggregate will get wrong."
+    - "When a question asks which, who, name, or list of customers, accounts or reps, select the display name column (customer_name, rep_name) as well as the id. An id alone does not name anyone, so a result of ids is not an answer to a which-accounts question."
 
 tables:
   - name: mart_customer_health
@@ -51,19 +46,37 @@ tables:
         description: >
           Natural customer key. Unique in this table, unlike in dim_customer,
           because only the customer's current record is carried through.
-        synonyms: ["customer", "account id", "customer number", "account number"]
+        synonyms:
+          ["customer", "account id", "customer number", "account number"]
         is_pii: false
       - name: customer_name
         type: varchar
-        description: Legal account name.
-        synonyms: ["customer", "account", "company", "company name", "client", "account name", "who"]
+        description: Legal account name. The human-readable label for a customer, so when a question asks which, who, or to list customers, select this column and not customer_id alone.
+        synonyms:
+          [
+            "customer",
+            "account",
+            "company",
+            "company name",
+            "client",
+            "account name",
+            "who",
+          ]
         is_pii: true
       - name: plan_tier
         type: varchar
         description: >
           The plan tier the customer is on today. Lowercase. Enterprise is the highest
           tier, then growth, then starter.
-        synonyms: ["tier", "plan", "subscription tier", "plan level", "package", "contract tier"]
+        synonyms:
+          [
+            "tier",
+            "plan",
+            "subscription tier",
+            "plan level",
+            "package",
+            "contract tier",
+          ]
         allowed_values: ["starter", "growth", "enterprise"]
         is_pii: false
       - name: industry
@@ -72,7 +85,20 @@ tables:
           Industry the customer operates in. 'unknown' where the source was blank, so
           exclude it explicitly when ranking industries.
         synonyms: ["sector", "vertical", "market", "line of business"]
-        allowed_values: ["education", "energy", "financial services", "healthcare", "logistics", "manufacturing", "media", "retail", "software", "telecommunications", "unknown"]
+        allowed_values:
+          [
+            "education",
+            "energy",
+            "financial services",
+            "healthcare",
+            "logistics",
+            "manufacturing",
+            "media",
+            "retail",
+            "software",
+            "telecommunications",
+            "unknown",
+          ]
         is_pii: false
       - name: region
         type: varchar
@@ -92,12 +118,27 @@ tables:
         description: >
           Reported headcount at the customer, a proxy for account size. Null where the
           source did not provide one, so filters on it silently drop those customers.
-        synonyms: ["headcount", "size", "company size", "number of employees", "staff count"]
+        synonyms:
+          [
+            "headcount",
+            "size",
+            "company size",
+            "number of employees",
+            "staff count",
+          ]
         is_pii: false
       - name: account_manager_id
         type: varchar
         description: Sales rep who owns the account and would run any retention play.
-        synonyms: ["account manager", "owner", "rep", "sales rep", "csm", "who owns the account"]
+        synonyms:
+          [
+            "account manager",
+            "owner",
+            "rep",
+            "sales rep",
+            "csm",
+            "who owns the account",
+          ]
         is_pii: false
       - name: as_of_date
         type: date
@@ -105,7 +146,8 @@ tables:
           The date every window in this row is measured against: the latest
           usage_date present in the warehouse. Identical on every row. Use this,
           not current_date, whenever a question says today or currently.
-        synonyms: ["as of", "reporting date", "snapshot date", "today", "current date"]
+        synonyms:
+          ["as of", "reporting date", "snapshot date", "today", "current date"]
         is_pii: false
       - name: customer_since
         type: date
@@ -113,7 +155,15 @@ tables:
           When the commercial relationship began, taken as the earliest
           subscription start date and falling back to the signup date for a
           customer who has never held a subscription.
-        synonyms: ["tenure", "start date", "customer age", "signup", "onboarded", "how long a customer"]
+        synonyms:
+          [
+            "tenure",
+            "start date",
+            "customer age",
+            "signup",
+            "onboarded",
+            "how long a customer",
+          ]
         is_pii: false
       - name: mrr
         type: decimal(38,2)
@@ -121,7 +171,15 @@ tables:
           Monthly recurring revenue committed across the customer's active
           subscriptions, in USD. Paused and churned subscriptions contribute
           nothing. Zero, not null, for a customer with no active subscription.
-        synonyms: ["MRR", "monthly recurring revenue", "monthly revenue", "monthly run rate", "monthly spend", "monthly value"]
+        synonyms:
+          [
+            "MRR",
+            "monthly recurring revenue",
+            "monthly revenue",
+            "monthly run rate",
+            "monthly spend",
+            "monthly value",
+          ]
         is_pii: false
       - name: arr
         type: decimal(38,2)
@@ -129,7 +187,16 @@ tables:
           Annualized recurring revenue from currently active subscriptions.
           Equals mrr * 12. Excludes one-time charges and churned subscriptions,
           so it will not reconcile to invoiced revenue.
-        synonyms: ["ARR", "annual recurring revenue", "annual revenue", "yearly revenue", "annual contract value", "account value", "revenue"]
+        synonyms:
+          [
+            "ARR",
+            "annual recurring revenue",
+            "annual revenue",
+            "yearly revenue",
+            "annual contract value",
+            "account value",
+            "revenue",
+          ]
         is_pii: false
       - name: usage_trend_30d
         type: double
@@ -142,7 +209,15 @@ tables:
           going quiet registers as a decline rather than hiding behind a flat per-
           active-day rate. Null when the earlier window had no activity to compare
           against, which is not the same as no change.
-        synonyms: ["usage trend", "30 day trend", "monthly usage change", "usage growth", "engagement trend", "usage momentum"]
+        synonyms:
+          [
+            "usage trend",
+            "30 day trend",
+            "monthly usage change",
+            "usage growth",
+            "engagement trend",
+            "usage momentum",
+          ]
         is_pii: false
       - name: usage_trend_90d
         type: double
@@ -150,12 +225,26 @@ tables:
           The same measure as usage_trend_30d over adjacent 90-day windows. The
           slower signal, and the one churn_risk_score uses, because a quarter of
           decline is a trend where a month of it can be a holiday.
-        synonyms: ["90 day trend", "quarterly usage change", "usage decline", "declining usage", "long term usage trend"]
+        synonyms:
+          [
+            "90 day trend",
+            "quarterly usage change",
+            "usage decline",
+            "declining usage",
+            "long term usage trend",
+          ]
         is_pii: false
       - name: last_usage_date
         type: date
         description: The most recent day the customer did anything in the product at all.
-        synonyms: ["last active", "last seen", "last activity", "most recent usage", "last login"]
+        synonyms:
+          [
+            "last active",
+            "last seen",
+            "last activity",
+            "most recent usage",
+            "last login",
+          ]
         is_pii: false
       - name: days_since_last_activity
         type: bigint
@@ -164,21 +253,44 @@ tables:
           as_of_date. For a customer who has never generated a usage event it is
           measured from customer_since, so a long-standing account that never
           onboarded scores as dormant rather than as missing.
-        synonyms: ["dormancy", "days inactive", "days since last login", "days quiet", "inactivity", "how long since they used it"]
+        synonyms:
+          [
+            "dormancy",
+            "days inactive",
+            "days since last login",
+            "days quiet",
+            "inactivity",
+            "how long since they used it",
+          ]
         is_pii: false
       - name: open_tickets
         type: bigint
         description: >
           Support tickets the customer currently has unresolved. Zero, not null,
           when they have none.
-        synonyms: ["open tickets", "unresolved tickets", "outstanding tickets", "open cases", "pending issues"]
+        synonyms:
+          [
+            "open tickets",
+            "unresolved tickets",
+            "outstanding tickets",
+            "open cases",
+            "pending issues",
+          ]
         is_pii: false
       - name: tickets_last_90d
         type: bigint
         description: >
           Support tickets the customer raised in the 90 days up to as_of_date,
           resolved or not. The support-burden signal used by churn_risk_score.
-        synonyms: ["recent tickets", "ticket volume", "support volume", "tickets this quarter", "support load", "number of tickets"]
+        synonyms:
+          [
+            "recent tickets",
+            "ticket volume",
+            "support volume",
+            "tickets this quarter",
+            "support load",
+            "number of tickets",
+          ]
         is_pii: false
       - name: avg_ticket_resolution_hours
         type: double
@@ -187,7 +299,14 @@ tables:
           Null where none have been resolved yet; open tickets are excluded
           rather than counted as zero, so this reads optimistic for a customer
           whose worst tickets are still open.
-        synonyms: ["resolution time", "time to resolve", "average resolution", "how fast tickets close", "support responsiveness"]
+        synonyms:
+          [
+            "resolution time",
+            "time to resolve",
+            "average resolution",
+            "how fast tickets close",
+            "support responsiveness",
+          ]
         is_pii: false
       - name: avg_satisfaction_score
         type: double
@@ -195,14 +314,29 @@ tables:
           Average satisfaction the customer has reported after ticket
           resolutions, 1 to 5, where 5 is best. Null where they have never rated
           one, which is deliberately distinct from rating badly.
-        synonyms: ["CSAT", "satisfaction", "customer satisfaction", "satisfaction score", "happiness", "rating"]
+        synonyms:
+          [
+            "CSAT",
+            "satisfaction",
+            "customer satisfaction",
+            "satisfaction score",
+            "happiness",
+            "rating",
+          ]
         is_pii: false
       - name: invoice_overdue_count
         type: bigint
         description: >
           How many of the customer's invoices are unpaid past their due date as
           of as_of_date.
-        synonyms: ["overdue invoices", "late invoices", "past due count", "unpaid invoices", "delinquent invoices"]
+        synonyms:
+          [
+            "overdue invoices",
+            "late invoices",
+            "past due count",
+            "unpaid invoices",
+            "delinquent invoices",
+          ]
         is_pii: false
       - name: overdue_amount
         type: decimal(38,2)
@@ -210,7 +344,16 @@ tables:
           Money the customer owes past due, in USD, summing those overdue
           invoices. Restricted to amounts staging judged valid, so a defective
           non-positive invoice cannot net down a real outstanding balance.
-        synonyms: ["overdue amount", "past due balance", "arrears", "outstanding balance", "amount owed", "debt", "receivables at risk"]
+        synonyms:
+          [
+            "overdue amount",
+            "past due balance",
+            "arrears",
+            "outstanding balance",
+            "amount owed",
+            "debt",
+            "receivables at risk",
+          ]
         is_pii: false
       - name: churn_risk_score
         type: integer
@@ -224,14 +367,31 @@ tables:
           overdue invoices (20 points); more than 5 tickets in the last 90 days
           (15 points); and average satisfaction below 3.0 (15 points). The
           weights are analyst judgement, not fitted parameters.
-        synonyms: ["churn score", "risk score", "churn risk", "attrition score", "how likely to churn", "health score"]
+        synonyms:
+          [
+            "churn score",
+            "risk score",
+            "churn risk",
+            "attrition score",
+            "how likely to churn",
+            "health score",
+          ]
         is_pii: false
       - name: churn_risk_band
         type: varchar
         description: >
           Bucketed churn risk. Values: high (score >= 60), medium (30-59), low (< 30).
           High is the population a retention play should target.
-        synonyms: ["churn risk", "at risk", "risk level", "risk category", "risk band", "risk bucket", "high risk"]
+        synonyms:
+          [
+            "churn risk",
+            "at risk",
+            "risk level",
+            "risk category",
+            "risk band",
+            "risk bucket",
+            "high risk",
+          ]
         allowed_values: ["high", "medium", "low"]
         is_pii: false
     metrics:
@@ -291,7 +451,7 @@ tables:
         is_pii: false
       - name: customer_name
         type: varchar
-        description: Legal account name, title-cased.
+        description: Legal account name, title-cased. The human-readable label for a customer, so when a question asks which, who, or to list customers, select this column and not customer_id alone.
         synonyms: ["customer", "account", "company", "company name", "client"]
         is_pii: true
       - name: industry
@@ -396,7 +556,8 @@ tables:
       - name: product_line
         type: varchar
         description: Product family the product belongs to, lowercase.
-        synonyms: ["family", "product family", "category", "product category", "module"]
+        synonyms:
+          ["family", "product family", "category", "product category", "module"]
         allowed_values: ["platform", "analytics", "automation", "support"]
         is_pii: false
       - name: list_price_monthly
@@ -404,7 +565,8 @@ tables:
         description: >
           Published monthly list price in USD, before any negotiated discount.
           What a customer actually pays is the subscription MRR, not this.
-        synonyms: ["list price", "price", "rack rate", "sticker price", "monthly price"]
+        synonyms:
+          ["list price", "price", "rack rate", "sticker price", "monthly price"]
         is_pii: false
     metrics:
       product_count: "count(*)"
@@ -442,8 +604,16 @@ tables:
         is_pii: false
       - name: rep_name
         type: varchar
-        description: Rep full name, title-cased. Names a natural person, not a company.
-        synonyms: ["rep", "sales rep", "account manager", "salesperson", "owner", "who owns"]
+        description: Rep full name, title-cased. Names a natural person, not a company. The human-readable label for a rep, so when a question asks which, who, or to list reps, select this column and not rep_id alone.
+        synonyms:
+          [
+            "rep",
+            "sales rep",
+            "account manager",
+            "salesperson",
+            "owner",
+            "who owns",
+          ]
         is_pii: true
       - name: region
         type: varchar
@@ -618,7 +788,8 @@ tables:
           converted. 287 rows carry a non-positive amount from the source; they
           are flagged by is_valid_amount rather than dropped, so any revenue sum
           should filter on that flag.
-        synonyms: ["invoice amount", "invoiced", "billed amount", "value", "total"]
+        synonyms:
+          ["invoice amount", "invoiced", "billed amount", "value", "total"]
         is_pii: false
       - name: currency
         type: varchar
@@ -673,7 +844,8 @@ tables:
           How late the invoice was settled, or is running, floored at zero. A
           settled invoice is aged against the date it was actually paid; an
           unsettled one against the current date. Zero means on time.
-        synonyms: ["days late", "days overdue", "lateness", "aging", "days past due"]
+        synonyms:
+          ["days late", "days overdue", "lateness", "aging", "days past due"]
         is_pii: false
     metrics:
       total_invoiced: "sum(amount) filter (where is_valid_amount)"
@@ -747,7 +919,8 @@ tables:
       - name: method
         type: varchar
         description: Instrument the payment was made with.
-        synonyms: ["payment method", "how they paid", "instrument", "payment type"]
+        synonyms:
+          ["payment method", "how they paid", "instrument", "payment type"]
         allowed_values: ["card", "ach", "wire", "check"]
         is_pii: false
       - name: is_valid_amount
@@ -761,7 +934,14 @@ tables:
           Days from the invoice date to the payment date, a collection-speed
           measure. Can be negative where the source records a payment dated
           before its own invoice.
-        synonyms: ["days to pay", "payment speed", "time to payment", "collection time", "DSO"]
+        synonyms:
+          [
+            "days to pay",
+            "payment speed",
+            "time to payment",
+            "collection time",
+            "DSO",
+          ]
         is_pii: false
     metrics:
       total_collected: "sum(amount) filter (where is_valid_amount)"
@@ -810,7 +990,15 @@ tables:
       - name: event_count_total
         type: hugeint
         description: All product interactions the customer generated that day, across every event type.
-        synonyms: ["events", "usage", "activity", "total events", "event count", "interactions"]
+        synonyms:
+          [
+            "events",
+            "usage",
+            "activity",
+            "total events",
+            "event count",
+            "interactions",
+          ]
         is_pii: false
       - name: active_event_types
         type: bigint
@@ -818,7 +1006,8 @@ tables:
           How many of the five event types the customer touched that day, 1 to 5.
           A breadth-of-use measure: a customer down to one event type is
           disengaging even if their total count holds up.
-        synonyms: ["breadth", "feature breadth", "event types used", "variety of usage"]
+        synonyms:
+          ["breadth", "feature breadth", "event types used", "variety of usage"]
         is_pii: false
       - name: api_call_events
         type: hugeint
@@ -925,7 +1114,15 @@ tables:
         description: >
           Subject area of the ticket, for example billing, bug or outage.
         synonyms: ["category", "type", "issue type", "topic", "reason"]
-        allowed_values: ["billing", "bug", "feature_request", "how_to", "onboarding", "outage"]
+        allowed_values:
+          [
+            "billing",
+            "bug",
+            "feature_request",
+            "how_to",
+            "onboarding",
+            "outage",
+          ]
         is_pii: false
       - name: satisfaction_score
         type: integer
@@ -933,7 +1130,8 @@ tables:
           Customer satisfaction rating given after resolution, 1 to 5, where 5 is
           best. Null where the customer never rated the ticket, which is
           deliberately distinct from rating it badly.
-        synonyms: ["CSAT", "satisfaction", "rating", "score", "customer satisfaction"]
+        synonyms:
+          ["CSAT", "satisfaction", "rating", "score", "customer satisfaction"]
         is_pii: false
       - name: is_resolved
         type: boolean
@@ -945,7 +1143,14 @@ tables:
         description: >
           Hours support took to close the ticket. Null while the ticket is open,
           so an average over this column silently excludes open tickets.
-        synonyms: ["resolution time", "time to resolve", "hours to close", "handling time", "turnaround"]
+        synonyms:
+          [
+            "resolution time",
+            "time to resolve",
+            "hours to close",
+            "handling time",
+            "turnaround",
+          ]
         is_pii: false
     metrics:
       ticket_count: "count(*)"

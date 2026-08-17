@@ -32,7 +32,7 @@ models:
                 to: ref('stg_customers')
                 field: customer_id
       - name: customer_name
-        description: Legal account name, title-cased.
+        description: Legal account name, title-cased. The human-readable label for a customer, so when a question asks which, who, or to list customers, select this column and not customer_id alone.
         meta:
           is_pii: true
         tests:
@@ -141,7 +141,7 @@ models:
           - unique
           - not_null
       - name: rep_name
-        description: Rep full name, title-cased. Names a natural person, not a company.
+        description: Rep full name, title-cased. Names a natural person, not a company. The human-readable label for a rep, so when a question asks which, who, or to list reps, select this column and not rep_id alone.
         meta:
           is_pii: true
         tests:
@@ -617,7 +617,7 @@ models:
                 to: ref('dim_customer')
                 field: customer_id
       - name: customer_name
-        description: Legal account name.
+        description: Legal account name. The human-readable label for a customer, so when a question asks which, who, or to list customers, select this column and not customer_id alone.
         meta:
           is_pii: true
         tests:
