@@ -1,24 +1,24 @@
 # InsightLayer eval scoreboard
 
-Generated 2026-08-17T05:24:56+00:00 from `evals/golden.yml`.
+Generated 2026-08-17T10:43:16+00:00 from `evals/golden.yml`.
 
 - 30 question(s) x 1 run(s) = 30 answered, 4 at a time
 - Provider `ollama`, chat model `llama3`, embedding model `nomic-embed-text`
-- Wall clock 6960.7s
+- Wall clock 6851.5s
 
 ## 1. Headline
 
 | Metric | Value | Measured over |
 |---|---|---|
 | **Execution accuracy** | **23.8%** | 21 runs with a reference query |
-| Route accuracy | 93.3% | 30 runs |
+| Route accuracy | 90.0% | 30 runs |
 | Citation precision | 91.7% | 12 emitted citations |
-| p50 latency | 656,753 ms | 30 runs |
+| p50 latency | 791,101 ms | 30 runs |
 | Table retrieval recall | 97.7% | runs with expected_tables |
-| Answer keyword coverage | 69.2% | runs with expected_contains |
-| Repair rate | 60.9% | 23 runs that generated SQL |
-| Fully passing questions | 36.7% | every declared check clean |
-| p95 latency | 1,750,675 ms | 30 runs |
+| Answer keyword coverage | 61.5% | runs with expected_contains |
+| Repair rate | 62.5% | 24 runs that generated SQL |
+| Fully passing questions | 33.3% | every declared check clean |
+| p95 latency | 1,877,493 ms | 30 runs |
 
 Execution accuracy is the Spider benchmark metric: the generated query counts as correct when its result set matches the reference query's, compared as sorted tuples with numeric tolerance 0.01. Column names and column order are ignored.
 
@@ -28,32 +28,32 @@ Result-set outcomes: 5 exact, 0 subset, 13 wrong, 3 error (`subset` returned eve
 
 | Category | Q | Pass | Route | Exec acc | Table recall | Cite prec | p50 ms |
 |---|---|---|---|---|---|---|---|
-| clarify | 2 | 50.0% | 50.0% | n/a | n/a | n/a | 386,760 |
-| docs | 6 | 83.3% | 100.0% | n/a | n/a | 100.0% | 344,021 |
-| hybrid | 4 | 0.0% | 100.0% | 0.0% | 100.0% | 83.3% | 1,438,415 |
-| sql_join | 6 | 16.7% | 83.3% | 16.7% | 91.7% | n/a | 1,419,816 |
-| sql_simple | 8 | 37.5% | 100.0% | 42.9% | 100.0% | n/a | 492,777 |
-| sql_temporal | 4 | 25.0% | 100.0% | 25.0% | 100.0% | n/a | 740,121 |
+| clarify | 2 | 50.0% | 50.0% | n/a | n/a | n/a | 230,783 |
+| docs | 6 | 66.7% | 83.3% | n/a | n/a | 100.0% | 436,187 |
+| hybrid | 4 | 0.0% | 100.0% | 0.0% | 100.0% | 83.3% | 774,836 |
+| sql_join | 6 | 16.7% | 83.3% | 16.7% | 91.7% | n/a | 1,590,686 |
+| sql_simple | 8 | 37.5% | 100.0% | 42.9% | 100.0% | n/a | 518,608 |
+| sql_temporal | 4 | 25.0% | 100.0% | 25.0% | 100.0% | n/a | 1,143,507 |
 
 ## 3. Latency and cost
 
 | Stage | Calls | p50 ms | p95 ms |
 |---|---|---|---|
-| route | 30 | 166,380 | 386,753 |
-| retrieve_tables | 23 | 42 | 201 |
-| generate_sql | 23 | 542,101 | 1,213,335 |
-| validate_sql | 23 | 38 | 208 |
-| execute_sql | 19 | 18 | 53 |
-| repair | 14 | 0 | 0 |
-| explain | 19 | 224,397 | 415,105 |
-| retrieve_chunks | 11 | 40 | 245 |
-| answer_docs | 11 | 211,627 | 371,864 |
-| synthesize | 5 | 251,643 | 894,921 |
+| route | 30 | 199,892 | 459,580 |
+| retrieve_tables | 24 | 51 | 358 |
+| generate_sql | 24 | 438,226 | 1,222,463 |
+| validate_sql | 24 | 42 | 126 |
+| execute_sql | 20 | 16 | 41 |
+| repair | 15 | 0 | 0 |
+| explain | 20 | 178,543 | 410,637 |
+| retrieve_chunks | 11 | 38 | 195 |
+| answer_docs | 11 | 197,014 | 543,955 |
+| synthesize | 6 | 106,040 | 906,209 |
 | clarify | 1 | 0 | 0 |
 
-- 146 provider call(s), ~339,862 input and ~9,437 output tokens (estimated at 4 chars per token; neither provider returns a token count through this path)
-- ~11,643 tokens per question run
-- 38 embedding(s) served from the on-disk cache, unbilled
+- 152 provider call(s), ~354,687 input and ~10,405 output tokens (estimated at 4 chars per token; neither provider returns a token count through this path)
+- ~12,170 tokens per question run
+- 40 embedding(s) served from the on-disk cache, unbilled
 - Provider `ollama` runs locally, so there is no marginal USD cost to report. The token estimate above is what a hosted provider would bill.
 
 ## 4. Failures
@@ -73,6 +73,7 @@ Result-set outcomes: 5 exact, 0 subset, 13 wrong, 3 error (`subset` returned eve
 | Q16 | sql_temporal | sql (want sql) | wrong | Grouped or filtered on a different column: it returned 2026-06-01t00:00:00, 2026-07-01t00:00:00 where the answer is about 2026-06-01T00:00:00, 2026-07-01T00:00:00. |
 | Q17 | sql_temporal | sql (want sql) | wrong | Right shape (8 rows) and matching labels but different numbers: the measure column, a filter or a join multiplied the values. |
 | Q18 | sql_temporal | sql (want sql) | wrong | Returned nothing where the answer is 22 rows: the filter matched no row at all, which is a different mistake from filtering too tightly. |
+| Q20 | docs | hybrid (want docs) | - | Routed to hybrid but this is a docs question, so the engine that could answer it never ran. |
 | Q23 | docs | docs (want docs) | - | The answer never says 'invoice date'. |
 | Q25 | hybrid | hybrid (want hybrid) | wrong | Right shape (11 rows) and matching labels but different numbers: the measure column, a filter or a join multiplied the values. |
 | Q26 | hybrid | hybrid (want hybrid) | error | No executable query after 3 attempt(s): Your SQL failed to execute: Binder Error: Referenced column "customer_name" not found in FROM clause! Candidate bindings: "customer_id", "customer_sk", "due_da... |
@@ -445,6 +446,26 @@ where days_since_last_activity > 30
 order by arr desc
 ```
 
+**Q20 (docs)** - How quickly must we notify a customer about a data breach?
+
+*Routed to hybrid but this is a docs question, so the engine that could answer it never ran.*
+
+Generated (500 rows, 2 attempt(s)):
+
+```sql
+SELECT
+  customer_name,
+  churn_risk_score
+FROM marts.mart_customer_health
+JOIN marts.fct_support_ticket
+  ON marts.mart_customer_health.customer_sk = marts.fct_support_ticket.customer_sk
+WHERE
+  churn_risk_band = 'high' AND open_tickets > 0
+LIMIT 500
+```
+
+Reference: none - this question is not scored on a result set.
+
 **Q23 (docs)** - How long does a customer have to request a refund on a monthly subscription charge?
 
 *The answer never says 'invoice date'.*
@@ -590,11 +611,11 @@ Reference: none - this question is not scored on a result set.
 | Theme | Failures | Questions | Owned by |
 |---|---|---|---|
 | Right labels, wrong numbers | 6 | Q03, Q05, Q07, Q17, Q25, Q28 | model |
+| Routed to the wrong engine | 3 | Q09, Q20, Q30 | router prompt |
 | Query returned no rows at all | 3 | Q12, Q18, Q27 | model |
 | No executable SQL produced | 3 | Q13, Q14, Q26 | model |
 | Grouped or filtered on the wrong column | 2 | Q01, Q16 | catalog and model |
 | Answer omits what the question asked for | 2 | Q08, Q23 | model |
-| Routed to the wrong engine | 2 | Q09, Q30 | router prompt |
 | Showed the key column instead of the name | 1 | Q10 | catalog |
 
 ### Right labels, wrong numbers (6) - model
@@ -607,6 +628,14 @@ The result groups by the right thing and reports different numbers. Usually a fi
 - `Q17` Right shape (8 rows) and matching labels but different numbers: the measure column, a filter or a join multiplied the values.
 - `Q25` Right shape (11 rows) and matching labels but different numbers: the measure column, a filter or a join multiplied the values.
 - `Q28` Right shape (90 rows) and matching labels but different numbers: the measure column, a filter or a join multiplied the values.
+
+### Routed to the wrong engine (3) - router prompt
+
+The router chose the wrong engine, so nothing downstream had a chance. These are prompt problems in `prompts/router.md`, not model capability problems: the question either names a document while asking for rows, or asks for a measure without naming one. Fixing them means adding a discriminating rule, and every rule added risks pulling a currently correct question the other way.
+
+- `Q09` Routed to hybrid but this is a sql question, so the engine that could answer it never ran.
+- `Q20` Routed to hybrid but this is a docs question, so the engine that could answer it never ran.
+- `Q30` Routed to sql but this is a clarify question, so the engine that could answer it never ran.
 
 ### Query returned no rows at all (3) - model
 
@@ -637,13 +666,6 @@ The pipeline found the right material and the prose did not carry it through. Th
 
 - `Q08` The answer never says 'does not', 'channel'.
 - `Q23` The answer never says 'invoice date'.
-
-### Routed to the wrong engine (2) - router prompt
-
-The router chose the wrong engine, so nothing downstream had a chance. These are prompt problems in `prompts/router.md`, not model capability problems: the question either names a document while asking for rows, or asks for a measure without naming one. Fixing them means adding a discriminating rule, and every rule added risks pulling a currently correct question the other way.
-
-- `Q09` Routed to hybrid but this is a sql question, so the engine that could answer it never ran.
-- `Q30` Routed to sql but this is a clarify question, so the engine that could answer it never ran.
 
 ### Showed the key column instead of the name (1) - catalog
 
