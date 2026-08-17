@@ -26,5 +26,8 @@ warehouse/.user.yml
 
 data/_state/
 
+# Audit log. Records real questions, so it is operational data, not source.
+logs/
+
 # Agent worktrees, created transiently by parallel task execution
 .claude/worktrees/

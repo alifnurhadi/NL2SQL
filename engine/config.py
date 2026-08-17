@@ -26,14 +26,23 @@ class Settings:
     lancedb_path: Path
     catalog_path: Path
     corpus_path: Path
+    dbt_schema_path: Path
+    audit_log_path: Path
     max_rows: int
     query_timeout_s: int
+    max_estimated_rows: int
+    rate_limit_per_minute: int
+    mask_pii: bool
     llm_provider: str
 
 
 def _resolve(value: str) -> Path:
     path = Path(value).expanduser()
     return path if path.is_absolute() else (REPO_ROOT / path)
+
+
+def _flag(name: str, default: str = "false") -> bool:
+    return os.environ.get(name, default).strip().lower() in {"1", "true", "yes", "on"}
 
 
 @lru_cache(maxsize=1)
@@ -44,8 +53,15 @@ def get_settings() -> Settings:
         lancedb_path=_resolve(os.environ.get("LANCEDB_PATH", ".lancedb")),
         catalog_path=_resolve(os.environ.get("CATALOG_PATH", "catalog/semantic.yml")),
         corpus_path=_resolve(os.environ.get("CORPUS_PATH", "docs/corpus")),
+        dbt_schema_path=_resolve(
+            os.environ.get("DBT_SCHEMA_PATH", "warehouse/models/marts/schema.yml")
+        ),
+        audit_log_path=_resolve(os.environ.get("AUDIT_LOG_PATH", "logs/audit.jsonl")),
         max_rows=int(os.environ.get("MAX_ROWS", "500")),
         query_timeout_s=int(os.environ.get("QUERY_TIMEOUT_S", "30")),
+        max_estimated_rows=int(os.environ.get("MAX_ESTIMATED_ROWS", "10000000")),
+        rate_limit_per_minute=int(os.environ.get("RATE_LIMIT_PER_MINUTE", "20")),
+        mask_pii=_flag("MASK_PII"),
         llm_provider=os.environ.get("LLM_PROVIDER", "openai").strip().lower(),
     )
 

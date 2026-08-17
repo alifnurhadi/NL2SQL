@@ -21,6 +21,10 @@ class CatalogError(Exception):
     """The semantic catalog is missing, malformed, or internally inconsistent."""
 
 
+class RateLimitError(Exception):
+    """Too many questions in the current window. The caller should retry later."""
+
+
 @dataclass
 class Citation:
     doc: str

@@ -8,11 +8,14 @@ and that no failure anywhere below it can escape as an exception.
 
 from __future__ import annotations
 
+import dataclasses
+import json
 import time
 
 import pytest
 
-from engine import agent, catalog, nl2sql, rag, router
+from engine import agent, catalog, guards, nl2sql, rag, router
+from engine.config import get_settings
 from engine.types import Citation, DocAnswer, Route, SQLAnswer
 
 QUESTION = "Which enterprise customers are at high churn risk and what should I do?"
@@ -110,13 +113,22 @@ def _emit_doc_records() -> None:
 
 
 @pytest.fixture(autouse=True)
-def clean_traces():
-    """The engine traces are module-level ring buffers; no test may inherit another's."""
+def clean_traces(monkeypatch, tmp_path):
+    """Reset every piece of module state a question touches.
+
+    The engine traces are ring buffers and the rate limiter is a bucket, so no test may
+    inherit another's. The audit log is redirected into the test's own directory: these
+    tests answer dozens of questions and none of them belongs in the real log.
+    """
     nl2sql.TRACE.clear()
     rag.TRACE.clear()
+    guards.reset_rate_limit()
+    settings = dataclasses.replace(get_settings(), audit_log_path=tmp_path / "audit.jsonl")
+    monkeypatch.setattr(guards, "get_settings", lambda: settings)
     yield
     nl2sql.TRACE.clear()
     rag.TRACE.clear()
+    guards.reset_rate_limit()
 
 
 @pytest.fixture
@@ -403,3 +415,113 @@ def test_warm_up_is_best_effort_and_never_raises(monkeypatch):
     monkeypatch.setattr(agent.lancedb, "connect", boom)
 
     agent.warm_up()  # the assertion is that this returns
+
+
+# --- governance ----------------------------------------------------------------
+
+
+def _audit_lines(tmp_path) -> list[dict]:
+    log = tmp_path / "audit.jsonl"
+    if not log.exists():
+        return []
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+
+
+def test_every_question_writes_one_audit_line(engines, tmp_path):
+    agent.ask(QUESTION)
+    agent.ask("What is the refund policy?")
+
+    lines = _audit_lines(tmp_path)
+    assert len(lines) == 2
+    assert [line["question"] for line in lines] == [QUESTION, "What is the refund policy?"]
+
+
+def test_the_audit_line_carries_what_a_reviewer_asks_for(engines, tmp_path):
+    """Question, route, SQL, tables touched, rows and latency, in one record."""
+    agent.ask(QUESTION)
+
+    line = _audit_lines(tmp_path)[0]
+    assert line["route"] == "sql"
+    assert line["sql"] == "select customer_name, churn_risk_score from marts.mart_customer_health"
+    assert line["tables_touched"] == ["mart_customer_health"]
+    assert line["rows"] == 1
+    assert line["attempts"] == 1
+    assert isinstance(line["latency_ms"], int)
+    assert line["ts"]
+
+
+def test_a_failed_question_is_audited_too(engines, monkeypatch, tmp_path):
+    """A log that records only successes answers no question a reviewer has."""
+
+    def boom(question: str) -> SQLAnswer:
+        raise RuntimeError("the warehouse is gone")
+
+    monkeypatch.setattr(nl2sql, "answer_sql", boom)
+
+    agent.ask(QUESTION)
+
+    line = _audit_lines(tmp_path)[0]
+    assert line["route"] == "sql"
+    assert line["rows"] == 0
+    assert line["sql"] is None
+
+
+def test_the_docs_route_audits_its_citations(engines, tmp_path):
+    engines["route"] = Route(kind="docs", reason="Policy question.")
+
+    agent.ask("What is the refund policy?")
+
+    assert _audit_lines(tmp_path)[0]["citations"] == ["c-0"]
+
+
+def test_an_injection_hit_reaches_the_trace_and_the_audit_line(engines, monkeypatch, tmp_path):
+    def flagging_answer_docs(question: str, k: int = 5) -> DocAnswer:
+        _emit_doc_records()
+        rag.TRACE.append(
+            {
+                "event": "rag.injection",
+                "chunks": 1,
+                "flagged": [{"chunk_id": "x#0", "doc": "x.md", "patterns": ["ignore-previous"]}],
+                "patterns": ["ignore-previous"],
+            }
+        )
+        return _doc_answer()
+
+    engines["route"] = Route(kind="docs", reason="Policy question.")
+    monkeypatch.setattr(rag, "answer_docs", flagging_answer_docs)
+
+    answer = agent.ask("What does the injected document say?")
+
+    step = next(step for step in answer.trace if step["step"] == "injection")
+    assert "not permitted to follow" in step["detail"]
+    assert step["payload"]["patterns"] == ["ignore-previous"]
+    assert _audit_lines(tmp_path)[0]["injection_patterns"] == ["ignore-previous"]
+
+
+def test_the_rate_limit_refuses_before_the_router_runs(engines, monkeypatch):
+    """A refused question must cost no inference, so nothing below the limit is called."""
+    settings = dataclasses.replace(get_settings(), rate_limit_per_minute=2)
+    monkeypatch.setattr(guards, "get_settings", lambda: settings)
+    guards.reset_rate_limit()
+
+    agent.ask(QUESTION)
+    agent.ask(QUESTION)
+    refused = agent.ask(QUESTION)
+
+    assert "Rate limit" in refused.answer
+    assert refused.route.kind == "clarify"
+    assert [step["step"] for step in refused.trace] == ["rate_limit"]
+    assert engines["calls"] == ["sql", "sql"]
+
+
+def test_a_rate_limited_question_never_raises(engines, monkeypatch):
+    settings = dataclasses.replace(get_settings(), rate_limit_per_minute=1)
+    monkeypatch.setattr(guards, "get_settings", lambda: settings)
+    guards.reset_rate_limit()
+
+    agent.ask(QUESTION)
+    refused = agent.ask(QUESTION)
+
+    assert refused.sql_answer is None
+    assert refused.doc_answer is None
+    assert refused.latency_ms >= 0

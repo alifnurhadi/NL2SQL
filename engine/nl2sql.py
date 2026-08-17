@@ -28,7 +28,7 @@ from engine.catalog import (
     retrieve_tables,
 )
 from engine.config import REPO_ROOT, get_db, get_settings
-from engine.guards import validate_sql
+from engine.guards import check_query_cost, mask_rows, validate_sql
 from engine.types import SQLAnswer, SQLGuardError, TableSpec, ValidatedSQL
 
 _LOG = logging.getLogger(__name__)
@@ -183,15 +183,21 @@ def execute_sql(validated: ValidatedSQL) -> tuple[list[dict], list[str]]:
     Only a ValidatedSQL is accepted, so there is no path from a raw model string to the
     database that does not pass the guard first. The connection is read-only by
     default from `get_db`, which is the second, independent line of defence.
+
+    Two governance controls bracket the execution itself: the cost ceiling plans the
+    statement before it runs, and PII masking redacts the rows after it has. Masking
+    afterwards is what keeps the aggregates correct - see the note in engine.guards.
     """
     settings = get_settings()
     connection = get_db()
     started = time.perf_counter()
+    estimate = 0
     try:
         # The guard accepts a bare catalog table name as well as a marts-qualified one,
         # but DuckDB's search_path is empty by default, so the bare form would fail to
         # bind. Setting it here keeps the two halves agreeing on what is queryable.
         connection.execute(f"set search_path = '{_SEARCH_PATH}'")
+        estimate = check_query_cost(connection, validated.sql)
         cursor = _execute_with_timeout(connection, validated.sql, settings.query_timeout_s)
         columns = [description[0] for description in cursor.description or []]
         # One row past the cap, so truncation can be detected rather than guessed at.
@@ -204,11 +210,17 @@ def execute_sql(validated: ValidatedSQL) -> tuple[list[dict], list[str]]:
         {column: _jsonable(value) for column, value in zip(columns, record, strict=False)}
         for record in fetched[: settings.max_rows]
     ]
+    masked = settings.mask_pii
+    if masked:
+        rows = mask_rows(rows, validated.sql)
+
     _trace(
         "nl2sql.executed",
         rows=len(rows),
         columns=columns,
         truncated=len(fetched) > len(rows),
+        estimated_rows=estimate,
+        masked=masked,
         elapsed_ms=elapsed_ms,
     )
     return rows, columns
@@ -551,10 +563,21 @@ def _reminder(tables: list[TableSpec]) -> str:
     lost in it are the ones with no local cue in the question: schema qualification,
     and the fact that a metric name is the alias for an expression rather than a column
     that exists. Repeating them last puts them next to the token the model writes first.
+
+    The display-name rule leads the block, and its position is the whole reason it
+    works. T26 filed four evaluation failures against one cause - the model answers a
+    "which customers" question with a column of ids - and the same rule stated in the
+    catalog's query conventions, or fifth in this list, changed nothing on llama3.1:8b.
+    First in the block fixed all of them. Measured, not assumed: a worked example in
+    fifth position fixed only the question the example resembled, which is the shape of
+    an overfit rather than a rule being followed.
     """
     names = ", ".join(f"marts.{table.name}" for table in tables)
     return (
         "## Reminders\n"
+        "- If the question asks which, who, name, or for a list of customers, accounts "
+        "or reps, put the display name column (`customer_name`, `rep_name`) in the "
+        "select list, not only the id. A column of ids names nobody.\n"
         f"- Read only from these tables, written exactly like this: {names}.\n"
         "- Every table reference in the FROM and JOIN clauses carries the `marts.` "
         "prefix. An unqualified table name is a failure.\n"

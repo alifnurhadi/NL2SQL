@@ -31,10 +31,10 @@ from typing import Any
 
 import lancedb
 
-from engine import catalog, nl2sql, rag, router
+from engine import catalog, guards, nl2sql, rag, router
 from engine.config import get_settings
 from engine.synthesize import synthesize
-from engine.types import AgentAnswer, DocAnswer, Route, SQLAnswer
+from engine.types import AgentAnswer, DocAnswer, RateLimitError, Route, SQLAnswer
 
 _LOG = logging.getLogger(__name__)
 
@@ -52,6 +52,7 @@ _SQL_STEPS = {
 
 _DOC_STEPS = {
     "rag.retrieved": "retrieve_chunks",
+    "rag.injection": "injection",
     "rag.answered": "answer_docs",
 }
 
@@ -83,6 +84,23 @@ def ask(question: str) -> AgentAnswer:
     nl2sql.drain_trace()
     rag.drain_trace()
 
+    try:
+        guards.check_rate_limit()
+    except RateLimitError as exc:
+        # Refused before the router, because the router is itself a model call and the
+        # point of the limit is to stop spending on a question that will not be answered.
+        _step(trace, "rate_limit", str(exc), 0)
+        refused = Route(kind="clarify", reason="Rate limit reached.")
+        _audit(question, refused, None, None, trace, _ms(started), error=str(exc))
+        return AgentAnswer(
+            answer=str(exc),
+            route=refused,
+            sql_answer=None,
+            doc_answer=None,
+            trace=trace,
+            latency_ms=_ms(started),
+        )
+
     decided = _route(question, trace)
 
     try:
@@ -102,13 +120,16 @@ def ask(question: str) -> AgentAnswer:
         _step(trace, "error", f"The {decided.kind} path failed: {exc}", 0, _error_payload(exc))
         answer = _FAILURE.format(error=exc)
 
+    latency_ms = _ms(started)
+    _audit(question, decided, sql_answer, doc_answer, trace, latency_ms)
+
     return AgentAnswer(
         answer=answer or _FAILURE.format(error="the answer came back empty"),
         route=decided,
         sql_answer=sql_answer,
         doc_answer=doc_answer,
         trace=trace,
-        latency_ms=_ms(started),
+        latency_ms=latency_ms,
     )
 
 
@@ -365,6 +386,18 @@ def _sql_detail(event: str, record: dict) -> str:
 
 
 def _sql_payload(event: str, record: dict) -> dict:
+    if event == "nl2sql.validated":
+        # Carried into the payload rather than left in the sentence because the audit
+        # log reads the tables from here: they are the "what was touched" column, and
+        # re-parsing the SQL to recover a list the guard already computed is waste.
+        return {"tables": record.get("tables") or []}
+    if event == "nl2sql.executed":
+        return {
+            "columns": record.get("columns") or [],
+            "truncated": bool(record.get("truncated")),
+            "estimated_rows": record.get("estimated_rows"),
+            "masked": bool(record.get("masked")),
+        }
     if event == "nl2sql.retrieved":
         return {
             "tables": record.get("tables") or [],
@@ -373,8 +406,6 @@ def _sql_payload(event: str, record: dict) -> dict:
         }
     if event == "nl2sql.candidate":
         return {"sql": record.get("sql", ""), "reasoning": record.get("reasoning", "")}
-    if event == "nl2sql.executed":
-        return {"columns": record.get("columns") or [], "truncated": bool(record.get("truncated"))}
     if event == "nl2sql.repair":
         return {"error": record.get("error", "")}
     return {}
@@ -397,6 +428,14 @@ def _doc_trace(records: list[dict]) -> list[dict]:
                 "top_score": record.get("top_score"),
                 "selected": record.get("selected") or [],
             }
+        elif name == "injection":
+            patterns = [str(pattern) for pattern in record.get("patterns") or []]
+            detail = (
+                f"{record.get('chunks')} retrieved chunk(s) contain instruction-shaped "
+                f"text ({', '.join(patterns)}); the excerpts are fenced as untrusted "
+                "content and the answer is not permitted to follow them."
+            )
+            payload = {"patterns": patterns, "flagged": record.get("flagged") or []}
         else:
             detail = (
                 f"Answered from the excerpts with {record.get('citations')} citation(s) "
@@ -412,6 +451,59 @@ def _doc_trace(records: list[dict]) -> list[dict]:
             }
         )
     return steps
+
+
+# --- audit --------------------------------------------------------------------
+
+
+def _audit(
+    question: str,
+    route: Route,
+    sql_answer: SQLAnswer | None,
+    doc_answer: DocAnswer | None,
+    trace: list[dict],
+    latency_ms: int,
+    error: str | None = None,
+) -> None:
+    """Record one answered question in logs/audit.jsonl.
+
+    Written here rather than in each engine because this is the only place that sees a
+    whole question: the route it took, both halves of a hybrid, and the wall clock a
+    user actually waited. One line per question, whatever path it took, including the
+    ones that failed - a log that only records successes answers no question a
+    compliance team has.
+
+    The question is stored verbatim. It is the field an investigation starts from, and
+    a redacted question makes the log unusable for the purpose it exists for; the
+    retention decision that follows from that belongs to whoever runs this, and is
+    written down in docs/security.md rather than silently made here.
+    """
+    tables: list[str] = []
+    injection: list[str] = []
+    for record in trace:
+        if record["step"] == "validate_sql":
+            tables = list(record.get("payload", {}).get("tables") or [])
+        if record["step"] == "injection":
+            injection = list(record.get("payload", {}).get("patterns") or [])
+
+    guards.audit(
+        {
+            "question": question,
+            "route": route.kind,
+            "route_reason": route.reason,
+            "sql": sql_answer.sql if sql_answer else None,
+            "tables_touched": tables,
+            "rows": len(sql_answer.rows) if sql_answer else 0,
+            "attempts": sql_answer.attempts if sql_answer else 0,
+            "citations": [citation.chunk_id for citation in doc_answer.citations]
+            if doc_answer
+            else [],
+            "pii_masked": get_settings().mask_pii,
+            "injection_patterns": injection,
+            "latency_ms": latency_ms,
+            "error": error or (sql_answer.error if sql_answer else None),
+        }
+    )
 
 
 # --- small helpers ------------------------------------------------------------
