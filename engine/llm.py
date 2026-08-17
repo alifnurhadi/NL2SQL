@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -41,6 +42,11 @@ _DEFAULT_TIMEOUT_S = 600
 
 _embedding_cache: dict[str, list[float]] | None = None
 _embedding_dims: dict[str, int] = {}
+
+# The embedding cache is shared mutable state and the agent embeds from two threads at
+# once on the hybrid path, so every read-modify-write of it is serialised. See
+# _load_cache for what went wrong without this.
+_cache_lock = threading.RLock()
 
 # One record per provider call, drained by the caller. This is the only place that sees
 # every generation and every embedding, so it is the only place a per-question token and
@@ -126,7 +132,19 @@ def embed(texts: list[str]) -> list[list[float]]:
         billed_texts=len(pending),
         cached_texts=len(texts) - len(pending),
     )
-    return [cache[key] for key in keys]
+
+    # Re-read rather than closing over the dict fetched at the top. That local reference
+    # is what made the race above lose its vectors, and re-reading costs one global load.
+    cache = _load_cache()
+    try:
+        return [cache[key] for key in keys]
+    except KeyError as exc:
+        # A bare KeyError here reaches the caller as a 64-character hash and nothing
+        # else, which is how this failure hid behind "Catalog vector search failed".
+        raise RuntimeError(
+            f"Embedding cache lost {exc} after embedding {len(pending)} text(s). "
+            "This should be unreachable; it means the cache was replaced mid-call."
+        ) from exc
 
 
 def drain_usage() -> list[dict]:
@@ -376,36 +394,63 @@ def _cache_key(model: str, text: str) -> str:
 
 
 def _load_cache() -> dict[str, list[float]]:
+    """Return the process-wide embedding cache, building it from disk on first use.
+
+    Locked, and double-checked inside the lock, because the unlocked version had a real
+    bug rather than a theoretical one. `engine.agent` embeds from two threads at once on
+    the hybrid path: both would find `_embedding_cache is None`, both would build their
+    own dict, and the second assignment would win. The loser then held a dict that was
+    no longer the module's, so `_append_to_cache` wrote its new vectors into the winner
+    while the loser looked them up in its own copy - `KeyError: '<sha256>'`, surfacing
+    as "Catalog vector search failed" and a silent downgrade to keyword retrieval.
+
+    The fast path stays lock-free: once the cache is built, the global read is enough.
+    """
     global _embedding_cache
     if _embedding_cache is not None:
         return _embedding_cache
 
-    cache: dict[str, list[float]] = {}
-    if CACHE_PATH.exists():
-        with CACHE_PATH.open(encoding="utf-8") as handle:
-            for line in handle:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    record = json.loads(line)
-                    cache[record["key"]] = record["embedding"]
-                except (json.JSONDecodeError, KeyError):
-                    # A truncated final line from an interrupted run is recoverable:
-                    # the entry is simply re-embedded.
-                    continue
+    with _cache_lock:
+        if _embedding_cache is None:
+            _embedding_cache = _read_cache_file()
+        return _embedding_cache
 
-    _embedding_cache = cache
+
+def _read_cache_file() -> dict[str, list[float]]:
+    """Parse the cache file into a dict. Split out so a test can slow it down."""
+    cache: dict[str, list[float]] = {}
+    if not CACHE_PATH.exists():
+        return cache
+
+    with CACHE_PATH.open(encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                record = json.loads(line)
+                cache[record["key"]] = record["embedding"]
+            except (json.JSONDecodeError, KeyError):
+                # A truncated final line from an interrupted run is recoverable:
+                # the entry is simply re-embedded.
+                continue
     return cache
 
 
 def _append_to_cache(entries: dict[str, list[float]]) -> None:
+    """Add entries to the in-memory cache and the file, under the lock.
+
+    The file write is inside the lock as well as the dict update: two threads appending
+    at once can interleave partial lines, and a half-written record is a cache entry
+    that is silently dropped on the next load.
+    """
     if not entries:
         return
 
-    cache = _load_cache()
-    CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with CACHE_PATH.open("a", encoding="utf-8") as handle:
-        for key, vector in entries.items():
-            cache[key] = vector
-            handle.write(json.dumps({"key": key, "embedding": vector}) + "\n")
+    with _cache_lock:
+        cache = _load_cache()
+        CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with CACHE_PATH.open("a", encoding="utf-8") as handle:
+            for key, vector in entries.items():
+                cache[key] = vector
+                handle.write(json.dumps({"key": key, "embedding": vector}) + "\n")
