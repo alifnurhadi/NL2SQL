@@ -366,7 +366,11 @@ def _sql_detail(event: str, record: dict) -> str:
 
 def _sql_payload(event: str, record: dict) -> dict:
     if event == "nl2sql.retrieved":
-        return {"tables": record.get("tables") or [], "scores": record.get("scores") or {}}
+        return {
+            "tables": record.get("tables") or [],
+            "scores": record.get("scores") or {},
+            "reasons": record.get("reasons") or {},
+        }
     if event == "nl2sql.candidate":
         return {"sql": record.get("sql", ""), "reasoning": record.get("reasoning", "")}
     if event == "nl2sql.executed":
@@ -388,7 +392,11 @@ def _doc_trace(records: list[dict]) -> list[dict]:
                 f"Retrieved {record.get('chunks')} chunk(s) from {len(docs)} document(s): "
                 f"{', '.join(docs) or 'none'} (best score {record.get('top_score')})."
             )
-            payload = {"docs": docs, "top_score": record.get("top_score")}
+            payload = {
+                "docs": docs,
+                "top_score": record.get("top_score"),
+                "selected": record.get("selected") or [],
+            }
         else:
             detail = (
                 f"Answered from the excerpts with {record.get('citations')} citation(s) "

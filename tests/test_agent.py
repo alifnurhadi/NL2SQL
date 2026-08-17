@@ -50,6 +50,7 @@ def _emit_sql_records(repair: bool = False) -> None:
                 "event": "nl2sql.retrieved",
                 "tables": ["mart_customer_health"],
                 "scores": {"mart_customer_health": 0.71},
+                "reasons": {"mart_customer_health": "top similarity match"},
                 "elapsed_ms": 40,
             },
             {
@@ -91,6 +92,16 @@ def _emit_doc_records() -> None:
                 "chunks": 4,
                 "docs": ["churn-playbook.md", "escalation-procedure.md"],
                 "top_score": 0.78,
+                "selected": [
+                    {
+                        "chunk_id": "c-0",
+                        "doc": "churn-playbook.md",
+                        "heading_path": "Churn playbook > Save case",
+                        "score": 0.78,
+                        "vector_score": 0.7,
+                        "keyword_score": 0.08,
+                    }
+                ],
                 "elapsed_ms": 60,
             },
             {"event": "rag.answered", "chars": 210, "citations": 2, "elapsed_ms": 800},
@@ -325,6 +336,20 @@ def test_the_long_material_lives_in_the_payload_not_the_detail(engines):
     retrieve = next(step for step in answer.trace if step["step"] == "retrieve_tables")
     assert "mart_customer_health" in retrieve["detail"]
     assert retrieve["payload"]["scores"] == {"mart_customer_health": 0.71}
+
+
+def test_the_retrieval_payloads_carry_what_the_ui_panels_render(engines):
+    """The UI shows why a table was picked and which chunk each excerpt came from."""
+    engines["route"] = Route(kind="hybrid", reason="Needs both rows and the playbook.")
+    answer = agent.ask("Which enterprise customers are at high churn risk and what do we do?")
+
+    tables = next(step for step in answer.trace if step["step"] == "retrieve_tables")
+    assert tables["payload"]["reasons"] == {"mart_customer_health": "top similarity match"}
+
+    chunks = next(step for step in answer.trace if step["step"] == "retrieve_chunks")
+    selected = chunks["payload"]["selected"]
+    assert [chunk["heading_path"] for chunk in selected] == ["Churn playbook > Save case"]
+    assert selected[0]["score"] == 0.78
 
 
 def test_a_repair_attempt_shows_up_as_its_own_step(engines, monkeypatch):

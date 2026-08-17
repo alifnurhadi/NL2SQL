@@ -49,7 +49,7 @@ eval:  ## Run the golden set into evals/scoreboard.md: make eval [EVAL_FLAGS="--
 	$(BIN)/python evals/run_eval.py $(EVAL_FLAGS)
 
 app:  ## Launch the Streamlit UI
-	@echo "TODO: implemented in T27"
+	$(BIN)/streamlit run app/streamlit_app.py
 
 check:  ## Lint and test
 	$(BIN)/ruff check .

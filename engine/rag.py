@@ -485,6 +485,20 @@ def answer_docs(question: str, k: int = 5) -> DocAnswer:
         chunks=len(chunks),
         docs=sorted({str(chunk["doc"]) for chunk in chunks}),
         top_score=round(float(chunks[0]["score"]), 3) if chunks else 0.0,
+        # Identity and scores per chunk, in retrieval order - the same order the returned
+        # DocAnswer.chunks bodies are in, so a UI can pair the two without re-querying the
+        # index. Bodies stay out of the trace: they are already on the answer.
+        selected=[
+            {
+                "chunk_id": str(chunk["chunk_id"]),
+                "doc": str(chunk["doc"]),
+                "heading_path": str(chunk.get("heading_path") or chunk.get("section") or ""),
+                "score": round(float(chunk["score"]), 3),
+                "vector_score": round(float(chunk["vector_score"]), 3),
+                "keyword_score": round(float(chunk["keyword_score"]), 3),
+            }
+            for chunk in chunks
+        ],
         elapsed_ms=int((time.perf_counter() - started) * 1000),
     )
     if not chunks:

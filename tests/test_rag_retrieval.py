@@ -213,6 +213,35 @@ def test_answer_docs_prompts_with_excerpts_and_resolves_citations(monkeypatch, s
     assert answer.chunks == ["10 business days.", "7 business days."]
 
 
+def test_retrieval_trace_pairs_with_the_returned_chunk_bodies(monkeypatch, stub_vector):
+    """The UI pairs trace metadata with DocAnswer.chunks by position, so order must match."""
+    stub_vector(
+        [
+            _chunk("c1", "refund-policy.md", "Processing time", 0.80, text="10 business days."),
+            _chunk("c2", "escalation-procedure.md", "Refunds", 0.70, text="7 business days."),
+        ]
+    )
+    monkeypatch.setattr(rag.llm, "complete", lambda *args, **kwargs: "No citation here.")
+    rag.drain_trace()
+
+    answer = rag.answer_docs("How long does a refund take?", k=2)
+    retrieved = next(record for record in rag.drain_trace() if record["event"] == "rag.retrieved")
+    selected = retrieved["selected"]
+
+    assert [chunk["chunk_id"] for chunk in selected] == ["c1", "c2"]
+    assert len(selected) == len(answer.chunks)
+    assert selected[0]["heading_path"] == "Processing time"
+    assert selected[0]["score"] >= selected[1]["score"]
+    assert set(selected[0]) == {
+        "chunk_id",
+        "doc",
+        "heading_path",
+        "score",
+        "vector_score",
+        "keyword_score",
+    }
+
+
 def test_answer_docs_says_not_covered_without_calling_the_model(monkeypatch):
     monkeypatch.setattr(rag, "_vector_candidates", lambda question, limit: [])
 
