@@ -287,7 +287,7 @@ def draw_architecture() -> None:
     canvas.box((48, 596, 320, 648), "Streamlit app", "answer, SQL, tables, chunks, timings", "ui")
     canvas.box((350, 596, 590, 648), "scripts/ask.py", "CLI, --json, --explain", "ui")
     canvas.box((620, 596, 900, 648), "evals/run_eval.py", "30 golden questions", "ui")
-    canvas.box((930, 596, 1132, 648), "make check", "407 tests, ruff", "ui")
+    canvas.box((930, 596, 1132, 648), "make check", "415 tests, ruff", "ui")
     for x in (184, 470, 760):
         canvas.arrow((x, 592), (x, 552), dashed=True)
     canvas.text(

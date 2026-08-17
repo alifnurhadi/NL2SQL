@@ -254,7 +254,7 @@ Then, without the UI:
 ```bash
 make ask Q="Which enterprise customers are at high churn risk?"
 make eval       # 30 golden questions -> evals/scoreboard.md
-make check      # ruff + 407 tests
+make check      # ruff + 415 tests
 ```
 
 ```bash
