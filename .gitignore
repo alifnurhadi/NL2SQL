@@ -31,3 +31,15 @@ logs/
 
 # Agent worktrees, created transiently by parallel task execution
 .claude/worktrees/
+
+# Planning scaffolding. How the repo was built, not part of what it does, so it stays on
+# disk and out of the shipped tree. Functional markdown is deliberately NOT listed here:
+# docs/corpus/*.md is the corpus engine/rag.py indexes, engine/prompts/*.md holds the
+# system prompts router/nl2sql/rag/synthesize load at runtime, evals/scoreboard.md is a
+# generated result, and docs/*.md is linked from README.md. Untracking any of those
+# breaks a cold clone.
+/CLAUDE.md
+/ORCHESTRATION.md
+/PRD.md
+/PROGRESS.md
+/tasks/

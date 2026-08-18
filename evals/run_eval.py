@@ -5,7 +5,7 @@
     python evals/run_eval.py --ids Q01,Q05      # specific questions
     python evals/run_eval.py --repeat 3         # variance across runs
 
-What this measures is defined in `tasks/T26.md`; the headline number is execution
+The headline number is execution
 accuracy, the Spider benchmark's metric (Yu et al., 2018, "Spider: A Large-Scale
 Human-Labeled Dataset for Complex and Cross-Domain Semantic Parsing and Text-to-SQL"):
 the generated query is correct when its result set matches the reference query's result
