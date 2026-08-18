@@ -1,9 +1,12 @@
 # Changing the model provider
 
-Everything measured in this repo — the README numbers, `evals/scoreboard.md`, the
-timings on `docs/img/answer_flow.png` — was produced by a local Ollama running `llama3`
-for chat and `nomic-embed-text` for embeddings. That is the default in `.env.example`
-so a fresh clone runs with no API key at all.
+The README numbers and `evals/scoreboard.md` were produced by a local Ollama running
+`qwen2.5-coder:7b-instruct-q6_K` for chat and `nomic-embed-text` for embeddings. That
+pair is the default in `.env.example`, so a fresh clone runs with no API key at all.
+
+Two older sets of figures were measured on `llama3` with the same embedding model: the
+timings on `docs/img/answer_flow.png`, and the 30-question scoreboard that the current
+10-question run replaced. Both are still in git history.
 
 This document is what to do when that changes.
 

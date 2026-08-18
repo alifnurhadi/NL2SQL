@@ -1,27 +1,23 @@
 # InsightLayer
 
-Ask a question in plain English. Get an answer from a real data warehouse, with the SQL
-it ran, the documents it cited and the time each step took shown right next to it.
+Ask a question in plain English. Get an answer from a real data warehouse, with the SQL it
+ran, the documents it cited and the time each step took shown right next to it.
 
-Everything runs on one machine against a local model. No API key, no cloud account.
+Everything runs on one machine against a local model. No API key, no cloud account, no
+Docker.
 
-**New here?** Read [What it is](#what-it-is) for the idea, then go straight to
-[Run it yourself](#run-it-yourself). If a term like *SCD-2*, *grain* or *star schema* is
-unfamiliar, the [Glossary](#glossary) at the bottom defines every one used here.
+This page is the tour. It covers what the project is, how the pieces fit together, and how
+to run it. The deep material — the modeling decisions, the threat model, the honest
+limitations — lives in [`docs/`](#where-to-read-more), linked from each section.
 
 ## Contents
 
 - [What it is](#what-it-is)
 - [The demo question](#the-demo-question)
-- [Architecture](#architecture)
-- [The data layer](#the-data-layer)
-- [The semantic layer](#the-semantic-layer)
-- [The AI layer](#the-ai-layer)
-- [Safety](#safety)
-- [Results](#results)
-- [What I would do differently at scale](#what-i-would-do-differently-at-scale)
+- [The big picture](#the-big-picture)
 - [Run it yourself](#run-it-yourself)
-- [Where things live](#where-things-live)
+- [How well does it work](#how-well-does-it-work)
+- [Where to read more](#where-to-read-more)
 - [Glossary](#glossary)
 
 ## What it is
@@ -43,10 +39,8 @@ called `churn_risk_score` whose definition is written down, and a catalog that s
 of nine tables to look at, a small local model writes usable SQL. Given a pile of raw
 tables and no semantics, no model recovers.
 
-This project is built to show that argument rather than assert it. The warehouse, the
-semantic catalog and the eval harness are the substance; the language model is the thin
-part on top. It reports its own accuracy honestly, including where that accuracy is not
-good enough.
+So the warehouse, the semantic catalog and the eval harness are the substance here. The
+language model is the thin part on top.
 
 ## The demo question
 
@@ -60,7 +54,7 @@ underneath in the Streamlit UI (`make app`).
 
 Below is one real run of exactly that question, drawn from its own trace: 11 enterprise
 accounts in the high-risk band, one attempt, one citation, 345 seconds end to end on a
-local `llama3`.
+local model.
 
 ![Timeline of one real hybrid answer, from its trace](docs/img/answer_flow.png)
 
@@ -74,232 +68,49 @@ validation 0.06s, and the warehouse query itself 0.02s. **Inference is the entir
 this system; the database is free.** That is the argument for pushing work down into the
 warehouse and the catalog, where it is fast and testable, rather than up into the prompt.
 
-`docs/answer_flow.json` holds the captured trace. `make diagrams` redraws from it, and
-`python scripts/generate_diagrams.py --capture` answers the question again for real.
-
-## Architecture
+## The big picture
 
 ![System architecture](docs/img/architecture.png)
 
-Two claims the diagram makes, both enforced in code rather than by convention:
+**What a question actually does, in order:**
+
+1. **Route** — decide whether this is a warehouse question, a document question, both, or
+   too vague to answer without asking back.
+2. **Retrieve tables** — vector search over the semantic catalog picks the handful of
+   tables the question needs, not all nine.
+3. **Generate** — those tables render into the prompt as `CREATE TABLE` blocks with their
+   descriptions, and the model returns SQL.
+4. **Validate** — the guard parses the SQL and rejects anything that is not a plain read.
+5. **Execute and repair** — up to three attempts, feeding the database's own error back
+   verbatim when one fails.
+6. **Retrieve and answer from documents** — for the document half, retrieve the relevant
+   chunks and answer only from them, with citations that must resolve to real chunks.
+7. **Synthesize** — fuse both halves into one answer.
+
+**Two structural rules, both enforced in code rather than by convention:**
 
 - A question reaches the warehouse only through the semantic catalog and the guard.
-  `execute_sql` accepts a `ValidatedSQL` and nothing else, and the connection it opens is
-  `read_only=True` regardless.
-- Every surface (CLI, Streamlit, eval runner) calls `engine/agent.py: ask()` and nothing
-  else, so routing, repair, fusion and failure handling exist once.
+  `execute_sql` accepts a validated query object and nothing else, and the connection it
+  opens is read-only regardless.
+- Every surface — CLI, Streamlit, eval runner — calls `engine/agent.py: ask()` and nothing
+  else, so routing, repair, fusion and failure handling exist in exactly one place.
 
-`docs/architecture.md` has the mermaid source and the reasoning behind the boundaries.
+**Where things live:**
 
-## The data layer
-
-![dbt lineage](docs/img/dbt_lineage.png)
-
-17 dbt models and 210 data tests over DuckDB: 8 sources to 8 staging models to 9 marts,
-in a [star schema](#glossary) of four dimensions, four facts and one wide consumption
-mart.
-
-The generated source data carries deliberate defects — duplicate primary keys,
-`dd/mm/yyyy` dates mixed with ISO, non-positive invoice amounts, orphan foreign keys —
-because a pipeline that has never met bad data proves nothing.
-
-Two modeling decisions carry most of the weight.
-
-**`dim_customer` is [SCD-2](#glossary) on `plan_tier`.** Instead of overwriting a
-customer's plan when it changes, the table keeps one row per plan period: 895 rows over
-800 customers, with contiguous validity windows and exactly one current row each.
-
-That choice is made because the interesting question — did revenue move because customers
-upgraded, or because we signed more of them — is unanswerable against a dimension that
-overwrites. It has two consequences worth knowing before you read the models:
-
-- `customer_id` is no longer unique, so the uniqueness test goes on the surrogate key.
-- `fct_invoice` joins point-in-time, on `invoice_date between valid_from and valid_to`,
-  rather than on `customer_id`. Getting that join wrong fans out rows silently, which is
-  why there is a test asserting 14,000 invoices in and 14,000 out.
-
-**`fct_usage_daily` is [incremental](#glossary).** 143,123 rows at a
-[grain](#glossary) of one row per customer per day, materialized with a `merge` strategy
-and a three-day lookback rather than a strict `>` watermark.
-
-- *Merge*, because it is the idempotent write for an incremental tick: keyed
-  update-or-insert, and the target is never briefly missing rows the way delete+insert
-  leaves it.
-- *A lookback*, because late-arriving usage events are the normal case, and a strict
-  watermark drops them permanently.
-
-A rerun reprocesses 1,041 rows and the count holds at 143,123.
-
-Every window in `mart_customer_health` is anchored to `as_of_date = max(usage_date)` in
-the warehouse, never `current_date`, so the demo does not quietly decay into a system that
-returns zero rows six months from now.
-
-## The semantic layer
-
-`catalog/semantic.yml` is the contract between natural language and SQL. It is the file
-that tells the model what a column *means*, which is exactly what a database schema does
-not record. Nine tables, each column carrying a type, a description, synonyms and a PII
-flag:
-
-```yaml
-  - name: mart_customer_health
-    description: >
-      One row per current customer with revenue, usage, support, and billing
-      signals combined into a churn risk assessment.
-    grain: one row per customer_id
-    columns:
-      - name: customer_name
-        type: varchar
-        description: Legal account name. The human-readable label for a customer, so
-          when a question asks which, who, or to list customers, select this column
-          and not customer_id alone.
-        synonyms: ["customer", "account", "company", "client", "who"]
-        is_pii: true
-      - name: churn_risk_score
-        type: integer
-        description: >
-          Rules-based weighted sum from 0 to 100. Not a machine learning
-          prediction and not a calibrated probability.
-```
-
-Retrieval runs over an index of this file — one composite document per table — not over
-the warehouse itself. That is the mechanism that keeps prompts small as the warehouse
-grows: the model is shown the three tables a question needs, not the schema of all nine,
-and the same approach still works at two hundred.
-
-The catalog is also the guard's table allowlist and the source of the PII flags, so it
-earns its keep three times over.
-
-The descriptions are kept in sync with `warehouse/models/marts/schema.yml` by hand today,
-and T30 verifies they agree. That is a weak spot, and it is named again
-[below](#what-i-would-do-differently-at-scale).
-
-## The AI layer
-
-What happens between your question and the answer, in order:
-
-1. **Route.** One call at temperature 0 over an inventory of the nine catalog tables and
-   nine corpus documents. Four outcomes: `sql`, `docs`, `hybrid`, `clarify`. A vague
-   question is asked about rather than guessed at, and the fallback path never clarifies
-   twice.
-2. **Retrieve tables.** Vector search over `catalog_index`, with a keyword rescue for
-   named columns and a join-partner floor derived from the score distribution rather than
-   fixed — unrelated tables score 0.44–0.55 and the right one scores 0.66–0.73, so any
-   constant threshold is meaningless across questions.
-3. **Generate.** The retrieved tables render to `CREATE TABLE` blocks with descriptions,
-   metrics and caveats; the model returns `{"reasoning": ..., "sql": ...}`.
-4. **Validate.** `engine/guards.py` checks the query on the parsed [AST](#glossary). See
-   [Safety](#safety).
-5. **Execute and repair.** Up to three attempts, with the guard's or the database's error
-   fed back verbatim. A binder error names the column it could not resolve, and a
-   paraphrase of it throws away the only part that identifies the mistake.
-6. **Retrieve and answer from documents.** Hybrid scoring, 0.7 vector and 0.3 keyword over
-   the heading path, capped at two chunks per document so one verbose file cannot take
-   every slot. Citations resolve back to real chunks; a fabricated one is dropped and
-   logged.
-7. **Synthesize.** Fuses both halves. Three properties are enforced in code, not asked for
-   in the prompt: entity names, citations, and every figure traceable to a result cell or
-   an excerpt.
-
-## Safety
-
-Full threat model in `docs/security.md`. The design rule is that every control is enforced
-in code, never in a prompt — a system prompt is a request, `validate_sql` is a gate.
-
-| Threat | Control |
+| Path | What is in it |
 |---|---|
-| Data modification (`DELETE`, or a write hidden in a CTE) | Root must be `SELECT`; write/DDL/admin nodes rejected **anywhere in the AST**; connection is `read_only=True` |
-| Multi-statement injection | Input must parse to exactly one statement |
-| Filesystem reads via DuckDB (`read_csv('/etc/passwd')`, `read_parquet('s3://...')`) | Function names matching `^read_`, `_auto$`, `_scan$`, plus `glob`/`sniff_csv`, refused |
-| Reading outside the published layer (`staging.*`, `raw_*`) | Tables must resolve to `marts` or to the catalog; cross-database names refused |
-| Reconnaissance (`duckdb_settings()`, `information_schema`) | `duckdb_`/`pg_` prefixed functions refused; `information_schema` outside allowed schemas |
-| Exfiltration through a large result | `LIMIT` injected or lowered to `MAX_ROWS` on the AST |
-| Denial of service via a cartesian product | `EXPLAIN (FORMAT JSON)` before execution; largest estimated cardinality must be under `MAX_ESTIMATED_ROWS` |
-| Denial of service via a slow query | Query runs on a worker thread; connection interrupted at `QUERY_TIMEOUT_S` |
-| Personal data leaving the warehouse | `MASK_PII=true` redacts `is_pii` columns **after** execution, so aggregates and filters stay correct |
-| Prompt injection through ingested documents | Retrieved bodies fenced as untrusted content; pattern detector flags and logs; a planted payload in the corpus tests it |
-| No record of what was asked | Every question appends a line to `logs/audit.jsonl` |
-
-Validation runs on the parsed tree, not on the text. String matching is defeated by
-comments, casing and string literals — `select 1 /* drop */`, `SeLeCt ... rEaD_csv(...)`,
-`select 'drop table x'` — and any guard built on it is decorative.
-
-## Results
-
-30 golden questions in `evals/golden.yml`, scored by the Spider
-[execution-accuracy](#glossary) metric: the generated query is correct when its result set
-matches the reference query's, compared as sorted tuples. Full scoreboard in
-`evals/scoreboard.md`.
-
-| Metric | Value | Measured over |
-|---|---|---|
-| **Execution accuracy** | **23.8%** | 21 questions with a reference query |
-| Route accuracy | 90.0% | 30 questions |
-| Table retrieval recall | 97.7% | questions with expected tables |
-| Citation precision | 91.7% | emitted citations |
-| Repair rate | 62.5% | questions that generated SQL |
-| Fully passing questions | 33.3% | every declared check clean |
-
-**That accuracy is not good enough for unsupervised use, and the number is the point of
-reporting it.** Two things are worth saying plainly about it.
-
-**One headline number from an LLM system is a sample, not a measurement.** The identical
-golden set has been run three times against the same local `llama3` and scored 28.6%,
-23.8% and 23.8%. That spread is itself a result.
-
-**The failures are diagnosed by cause rather than bucketed.** Retrieval recall is 97.7%
-and route accuracy 90.0%, so the system is finding the right tables and taking the right
-path. It is the SQL generation that misses, most often by selecting a key column where a
-name was wanted, or by inventing a filter. Those are catalog and prompt problems, not
-architecture problems, which is a much better place to be failing.
-
-## What I would do differently at scale
-
-**DuckDB is single-node and that is a deliberate scope decision, not a recommendation.** A
-real deployment targets the warehouse the company already has — Snowflake, BigQuery,
-Databricks. What ports across is the semantic catalog and the guard; what does not is every
-assumption about a local file and a process-level lock. The AST guard would need a dialect
-per target and, more importantly, would stop being the primary control: warehouse-native
-row-level security and a service account with `SELECT` on one schema are stronger than
-anything enforced in the application, and the application guard becomes defence in depth
-rather than the wall.
-
-**The semantic catalog is hand-authored, and that does not survive contact with 200
-tables.** The realistic version generates a draft from dbt metadata — descriptions, tests,
-column types, and the `meta` tags already in `schema.yml` — and puts a human on review
-rather than authorship. It also needs a CI check that fails the build when a model changes
-without its catalog entry changing, because the failure mode here is silent: a renamed
-column leaves the catalog describing a table that no longer exists, retrieval still returns
-it confidently, and the binder error surfaces three steps later looking like a model
-problem. Today that sync is enforced by one task's verification script and my own
-discipline, which is not a control.
-
-**Execution accuracy in the twenties means analyst-in-the-loop, always.** The deployment
-pattern this supports is one where the SQL is visible next to every answer, the analyst
-reads it before trusting the number, and corrections are cheap. It does not support a Slack
-bot that answers revenue questions for executives, and building that on these numbers would
-be the actual mistake. The gap is closable — a larger model, few-shot examples drawn from a
-query log, and a catalog with richer join semantics would each move it — but it should be
-closed and re-measured before the interaction pattern changes.
-
-**Retrieval over table descriptions degrades when tables are semantically similar.** With
-nine tables the vector scores separate cleanly. With two hundred, `fct_order`,
-`fct_order_line` and `fct_order_shipment` will not, and a flat top-k over descriptions will
-pick confidently among near-identical documents. The fix is hierarchical — route to a
-subject area first, then to tables within it — combined with a usage prior from the query
-log, because the table that answered this question last month is a far stronger signal than
-cosine similarity to its description.
-
-**There is no feedback loop and no semantic cache.** Two phrasings of the same question pay
-full inference twice, and a user correcting a wrong answer teaches the system nothing. Both
-are ordinary to build and both were out of scope here; the second matters more, because
-catalog quality is the binding constraint and user corrections are the cheapest source of
-catalog improvements that exists.
+| `warehouse/` | The dbt project: sources, staging models, marts, and 210 data tests |
+| `catalog/semantic.yml` | The semantic catalog — what every table and column means |
+| `engine/` | The application: `agent.py` (entrypoint), `router.py`, `nl2sql.py`, `rag.py`, `guards.py`, `synthesize.py`, `llm.py` |
+| `evals/` | The golden question set, the eval runner, and the scoreboard it writes |
+| `docs/` | Architecture, data model, security, provider guide, and the corpus the document engine reads |
+| `scripts/` | The CLI (`ask.py`), the seeder, the ingester, the diagram generators |
+| `app/` | The Streamlit UI |
+| `tests/` | 415 hermetic unit tests; none of them call a model |
 
 ## Run it yourself
 
-**You need:** Python 3.11+, and [Ollama](https://ollama.com) running locally. Nothing else
-— no API key, no database server, no Docker.
+**You need:** Python 3.11+, and [Ollama](https://ollama.com) running locally.
 
 **Step 1 — pull the two models.** One writes SQL and prose, the other turns text into
 vectors for search. They are a few GB, so this is the slow step.
@@ -331,7 +142,7 @@ else works.
 
 ```bash
 make ask Q="Which enterprise customers are at high churn risk?"
-make eval       # 30 golden questions -> evals/scoreboard.md
+make eval       # the golden set -> evals/scoreboard.md
 make check      # ruff + 415 tests
 ```
 
@@ -345,35 +156,67 @@ That prints the rendered prompt, the SQL, the retrieved tables with their scores
 per-step timings, which is the fastest way to see why a particular answer came out the way
 it did.
 
-**A note on speed and on the numbers above.** A local model is slow — a single hybrid
-question can take minutes, and that is inference time, not database time. Every figure in
-[Results](#results) was measured on `llama3` with the same `nomic-embed-text`, before the
-default chat model moved to `qwen2.5-coder`; the scoreboard has not been re-run since, so
-read those figures as belonging to the older pair. To run on OpenAI instead, or to add
-Anthropic, read `docs/providers.md` first — it is env-only for OpenAI, but changing the
-embedding model requires rebuilding both vector indexes, and the accuracy figures do not
-carry across providers.
+**A note on speed.** A local model is slow. A single hybrid question can take minutes, and
+that is inference time, not database time. To run on OpenAI instead, or to add Anthropic,
+read [`docs/providers.md`](docs/providers.md) first — it is env-only for OpenAI, but
+changing the embedding model requires rebuilding both vector indexes, and accuracy figures
+do not carry across providers.
 
-## Where things live
+## How well does it work
 
-| Path | What is in it |
+Questions are scored by execution accuracy: the generated query counts as correct when
+running it returns the same rows as a hand-written reference query, however the SQL is
+phrased. The current scoreboard is [`evals/scoreboard.md`](evals/scoreboard.md).
+
+| Metric | Value | Measured over |
+|---|---|---|
+| **Execution accuracy** | **42.9%** | 7 questions with a reference query |
+| Route accuracy | 100.0% | 10 questions |
+| Table retrieval recall | 100.0% | questions with expected tables |
+| Citation precision | 100.0% | 3 emitted citations |
+| Fully passing questions | 60.0% | every declared check clean |
+
+**Read that as a sample, not a score.** It is a 10-question subset of the 30-question
+golden set, run once on `qwen2.5-coder`, so a single question moves execution accuracy by
+14 points. The full 30-question set on the previous default model scored 23.8%, and the
+identical set run three times scored 28.6%, 23.8% and 23.8% — that spread is itself a
+result, and it is why one headline number from an LLM system should never be read as a
+measurement.
+
+**It is not good enough for unsupervised use, and saying so is the point.** What the
+numbers do show is *where* it fails: routing and table retrieval are clean, so the system
+finds the right tables and takes the right path. The misses are in SQL generation, and
+they are small — grouping by a neighbouring column, adding a filter the reference does not
+have, selecting two columns where three were wanted. Those are catalog and prompt problems
+rather than architecture problems, which is a much better place to be failing.
+
+The scoreboard prints the generated query next to the reference for every failure, so you
+can check that claim rather than take it. What the numbers cannot tell you is in
+[`docs/at-scale.md`](docs/at-scale.md).
+
+## Where to read more
+
+| Document | What it covers |
 |---|---|
-| `warehouse/` | The dbt project: sources, staging models, marts, and the 210 data tests |
-| `catalog/semantic.yml` | The semantic catalog — what every table and column means |
-| `engine/` | The application: `agent.py` (entrypoint), `router.py`, `nl2sql.py`, `rag.py`, `guards.py`, `synthesize.py`, `llm.py` |
-| `evals/` | The golden question set, the eval runner, and the scoreboard it writes |
-| `docs/` | Architecture, security model, provider guide, and the document corpus the RAG side reads |
-| `scripts/` | The CLI (`ask.py`), the seeder, the ingester, and the diagram generators |
-| `app/` | The Streamlit UI |
-| `tests/` | 415 hermetic unit tests; none of them call a model |
+| [`docs/data-model.md`](docs/data-model.md) | The warehouse and the catalog: the SCD-2 dimension, the incremental fact table, and what the semantic layer buys |
+| [`docs/architecture.md`](docs/architecture.md) | The system diagram in mermaid source, and the reasoning behind each boundary |
+| [`docs/security.md`](docs/security.md) | The full threat model: every attack considered, the control that stops it, and what each control does not cover |
+| [`docs/at-scale.md`](docs/at-scale.md) | What would have to change to run this against a real company's warehouse |
+| [`docs/providers.md`](docs/providers.md) | Switching between Ollama, OpenAI and Anthropic |
+| [`evals/scoreboard.md`](evals/scoreboard.md) | The current run in full, including the SQL behind every failure |
+
+On safety specifically, the short version is that **every control is enforced in code,
+never in a prompt** — a system prompt is a request, the guard is a gate. Validation runs on
+the parsed query tree rather than its text, because string matching is defeated by
+comments, casing and string literals, and any guard built on it is decorative.
 
 ## Glossary
 
 Terms used above, in the order a newcomer is likely to hit them.
 
 **Star schema** — a warehouse layout where measurements (*facts*, like invoices) sit in the
-middle and the things you slice them by (*dimensions*, like customers or dates) hang off the
-edges. Named for the shape it draws.
+middle and the things you slice them by (*dimensions*, like customers or dates) hang off
+the edges. Named for the shape it draws.
 
 **Grain** — what exactly one row of a table represents. "One row per customer per day" is a
 grain. Getting it wrong is how totals silently double.
@@ -394,23 +237,19 @@ instead of rebuilding the whole table.
 **Idempotent** — running it twice produces the same result as running it once. The property
 that makes a rerun safe.
 
-**Watermark / lookback** — a watermark is the high-water timestamp a run starts from. A
-lookback deliberately reaches back past it, so events that arrived late are not skipped
-forever.
-
 **NL2SQL** — turning a natural-language question into a SQL query.
 
 **RAG** (retrieval-augmented generation) — retrieve the few documents relevant to a
 question, then ask the model to answer using only those, with citations.
 
 **Embedding / vector search** — text converted to a list of numbers, so "closeness in
-meaning" becomes distance you can sort by. Cosine similarity is the usual measure.
+meaning" becomes distance you can sort by.
 
 **Chunk** — one retrievable slice of a document. Answers cite chunks, not whole files.
 
-**AST** (abstract syntax tree) — the parsed structure of a SQL query, as opposed to its
-raw text. Checking the tree is what makes the guard resistant to tricks that defeat
-string matching.
+**AST** (abstract syntax tree) — the parsed structure of a SQL query, as opposed to its raw
+text. Checking the tree is what makes the guard resistant to tricks that defeat string
+matching.
 
 **Execution accuracy** — the eval metric: a generated query counts as correct when running
 it returns the same rows as the reference query, regardless of how the SQL is written.
