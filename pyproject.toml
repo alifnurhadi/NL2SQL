@@ -31,8 +31,8 @@ packages = ["engine", "evals"]
 line-length = 100
 target-version = "py311"
 # ruff 0.14+ formats Python code fences inside Markdown. That would silently
-# rewrite the frozen signatures in PRD.md section 7 and the specs in tasks/,
-# so Markdown is excluded from both check and format.
+# rewrite the code samples in the docs and the frozen function signatures quoted
+# in them, so Markdown is excluded from both check and format.
 exclude = [".venv", "warehouse/target", "warehouse/logs", "data", "*.md"]
 
 [tool.ruff.lint]

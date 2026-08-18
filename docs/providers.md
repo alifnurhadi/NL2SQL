@@ -13,7 +13,7 @@ This document is what to do when that changes.
 ## What is already portable
 
 `engine/llm.py` is the only module that talks to a provider. It is a project rule, not a
-convention: CLAUDE.md forbids importing `openai` anywhere else, and nothing in
+convention: importing a provider SDK anywhere else is forbidden, and nothing in
 `engine/`, `app/`, `scripts/` or `evals/` knows which provider is active. Two functions
 are the whole surface.
 
