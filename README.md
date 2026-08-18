@@ -243,11 +243,13 @@ cheapest source of catalog improvements that exists.
 Requires Python 3.11+ and a local [Ollama](https://ollama.com):
 
 ```bash
-ollama pull llama3 && ollama pull nomic-embed-text
+ollama pull qwen2.5-coder:7b-instruct-q6_K && ollama pull nomic-embed-text
 cp .env.example .env          # defaults to ollama; no API key needed
 ```
 
-Every number above was measured on exactly that pair. To run it on OpenAI instead, or to
+Every number above was measured on `llama3` with the same `nomic-embed-text`, before the
+default chat model moved to `qwen2.5-coder`; the scoreboard has not been re-run since, so
+read those figures as belonging to the older pair. To run it on OpenAI instead, or to
 add Anthropic, read `docs/providers.md` first — it is env-only for OpenAI, but changing
 the embedding model requires rebuilding both vector indexes, and the accuracy figures do
 not carry across providers.
