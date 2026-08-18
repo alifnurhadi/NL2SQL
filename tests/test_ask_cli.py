@@ -18,9 +18,18 @@ from scripts import ask
 
 @pytest.fixture(autouse=True)
 def wide_console(monkeypatch):
-    """Pin the width. Rich wraps to the terminal, and an 80-column CI runner would
-    truncate the very cells these tests assert on."""
-    monkeypatch.setattr(ask, "console", Console(width=200))
+    """Pin the width and the color. Rich wraps to the terminal, and an 80-column CI runner
+    would truncate the very cells these tests assert on.
+
+    `force_terminal=False` matters just as much. Rich reads FORCE_COLOR in the Console
+    constructor, so a shell that sets it makes the CLI emit ANSI codes even into a
+    captured non-tty buffer - and Rich styles token by token, so the escapes land inside
+    the strings asserted on here. `group` and `by` are two SQL keywords, and the row
+    summary's digits are highlighted apart from its words, which breaks `"group by" in
+    out` and `"25 row(s), showing the first 20" in out` on rendering that is in fact
+    correct. Deleting the env var in a fixture is too late; the Console is built at import.
+    """
+    monkeypatch.setattr(ask, "console", Console(width=200, force_terminal=False))
 
 
 @pytest.fixture

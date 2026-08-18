@@ -165,7 +165,7 @@ def chat_model() -> str:
     if provider == "openai":
         return os.environ.get("OPENAI_CHAT_MODEL", "gpt-4o-mini")
     if provider == "ollama":
-        return os.environ.get("OLLAMA_CHAT_MODEL", "llama3.1:8b")
+        return os.environ.get("OLLAMA_CHAT_MODEL", "qwen2.5-coder:7b-instruct-q6_K")
     raise LLMConfigError(f"Unknown LLM_PROVIDER '{provider}'. Expected 'openai' or 'ollama'.")
 
 
